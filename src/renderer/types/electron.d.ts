@@ -22,6 +22,16 @@ interface MuzeElectronAPI {
   saveAlbumRating: (albumId: string, rating: number, review: string) => Promise<void>
   recordPlay: (songId: string) => Promise<void>
   getRecentlyPlayed: (limit: number) => Promise<Array<{ song_id: string; played_at: string }>>
+  getKnowledgeGraphSummary: () => Promise<{ entities: number; edges: number; pendingJobs: number }>
+  getTrackIntelligence: (songId: string) => Promise<import('./index').TrackIntelligence | null>
+  getGraphNeighborhood: (entityId: string, depth?: number) => Promise<import('./index').GraphData>
+  getGraphOverview: () => Promise<import('./index').GraphData>
+  getGenreDistribution: () => Promise<import('./index').GenreDistribution[]>
+  getEnrichmentDashboard: () => Promise<import('./index').EnrichmentDashboard>
+  searchGraphEntities: (query: string, limit?: number) => Promise<import('./index').GraphNode[]>
+  getEntityPlayableTracks: (entityId: string, limit?: number) => Promise<import('./index').EntityPlayableTracks>
+  getSonicWalkNext: (seedSongId: string, excludeSongIds?: string[]) => Promise<import('./index').SonicWalkStep | null>
+  findGraphPath: (sourceId: string, targetId: string) => Promise<import('./index').GraphPathResult>
   getLyrics: (request: LyricsRequest) => Promise<LyricsResult>
   getYoutubeInfo: (url: string) => Promise<YoutubeInfoResult>
   downloadYoutubeAudio: (downloadId: string, request: YoutubeDownloadRequest) => Promise<YoutubeDownloadResult>

@@ -94,7 +94,7 @@ function isProperlyStructured(musicPath: string, filePath: string): boolean {
 }
 
 async function organizeLooseTracks(musicPath: string, moveLogPath?: string): Promise<void> {
-  const { parseFile } = await import('music-metadata')
+  const { parseFile } = (await import('music-metadata')) as any
   const audioFiles = collectAudioFiles(musicPath)
   const candidates: Array<{
     filePath: string
@@ -284,7 +284,7 @@ function findArtistImageInFolder(folderPath: string): string | undefined {
 }
 
 async function parseSongMetadata(filePath: string, artistId: string, albumId: string): Promise<Song> {
-  const { parseFile } = await import('music-metadata')
+  const { parseFile } = (await import('music-metadata')) as any
   const fileName = basename(filePath)
   const id = makeId(filePath)
 
@@ -299,6 +299,9 @@ async function parseSongMetadata(filePath: string, artistId: string, albumId: st
   let sampleRate: number | undefined
   let channels: number | undefined
   let format = extname(filePath).slice(1).toLowerCase()
+  let musicBrainzRecordingId: string | undefined
+  let musicBrainzReleaseId: string | undefined
+  let musicBrainzArtistId: string | undefined
 
   try {
     const meta = await parseFile(filePath, { duration: true, skipCovers: true })
@@ -306,6 +309,10 @@ async function parseSongMetadata(filePath: string, artistId: string, albumId: st
     if (common.title) title = common.title
     if (common.disk?.no) discNumber = common.disk.no
     if (common.track?.no) trackNumber = common.track.no
+    musicBrainzRecordingId = common.musicbrainz_recordingid
+    // music-metadata normalizes MusicBrainz's release tag as `albumid`.
+    musicBrainzReleaseId = common.musicbrainz_albumid
+    musicBrainzArtistId = common.musicbrainz_artistid?.[0]
     if (fmt.duration) duration = Math.round(fmt.duration)
     if (fmt.bitrate) bitrate = Math.round(fmt.bitrate / 1000)
     if (fmt.sampleRate) sampleRate = fmt.sampleRate
@@ -331,7 +338,7 @@ async function parseSongMetadata(filePath: string, artistId: string, albumId: st
     if (discMatch) discNumber = parseInt(discMatch[1])
   }
 
-  return { id, filePath, mediaUrl, fileName, title, discNumber, trackNumber, duration, format, bitrate, sampleRate, channels, artistId, albumId, playCount: 0 }
+  return { id, filePath, mediaUrl, fileName, title, discNumber, trackNumber, duration, format, bitrate, sampleRate, channels, artistId, albumId, playCount: 0, musicBrainzRecordingId, musicBrainzReleaseId, musicBrainzArtistId }
 }
 
 async function scanAlbum(folderPath: string, artistId: string, artistName: string): Promise<Album | null> {

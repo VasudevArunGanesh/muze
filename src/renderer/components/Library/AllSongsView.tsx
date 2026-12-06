@@ -4,6 +4,7 @@ import { useNavStore } from '../../store/navStore'
 import { usePlayerStore } from '../../store/playerStore'
 import { formatDuration, getFormatColor, pluralise } from '../../utils/format'
 import type { Song } from '../../types'
+import { TrackIntelligenceModal } from '../Knowledge/TrackIntelligenceModal'
 
 type SortCol = 'index' | 'title' | 'artist' | 'duration' | 'rating'
 type SortDir = 'asc' | 'desc'
@@ -23,6 +24,7 @@ export function AllSongsView() {
   const { playSong, currentSong, isPlaying } = usePlayerStore()
   const [sortCol, setSortCol] = useState<SortCol>('index')
   const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const [intelligenceSong, setIntelligenceSong] = useState<Song | null>(null)
 
   const allSongs = getAllSongs()
   const filtered = searchQuery
@@ -58,7 +60,7 @@ export function AllSongsView() {
     return arr
   }, [filtered, sortCol, sortDir, library])
 
-  return (
+  return (<>
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }} className="fade-in">
       <div style={{ padding: '24px 32px 14px', flexShrink: 0 }}>
         <h1 style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em' }}>Songs</h1>
@@ -107,11 +109,13 @@ export function AllSongsView() {
               const album = artist?.albums.find(a => a.id === song.albumId)
               if (artist && album) { selectArtist(artist); selectAlbum(album); navigateTo('artists') }
             }}
+            onIntelligence={() => setIntelligenceSong(song)}
           />
         ))}
       </div>
     </div>
-  )
+    {intelligenceSong && <TrackIntelligenceModal song={intelligenceSong} onClose={() => setIntelligenceSong(null)} />}
+  </>)
 }
 
 function ColHeader({ col, active, dir, onClick }: { col: ColDef; active: boolean; dir: SortDir; onClick: () => void }) {
@@ -143,10 +147,10 @@ function ColHeader({ col, active, dir, onClick }: { col: ColDef; active: boolean
   )
 }
 
-function SongRow({ song, index, allSongs, isCurrentSong, isPlaying, onPlay, onArtistClick, onAlbumClick }: {
+function SongRow({ song, index, allSongs, isCurrentSong, isPlaying, onPlay, onArtistClick, onAlbumClick, onIntelligence }: {
   song: Song; index: number; allSongs: Song[]
   isCurrentSong: boolean; isPlaying: boolean
-  onPlay: () => void; onArtistClick: () => void; onAlbumClick: () => void
+  onPlay: () => void; onArtistClick: () => void; onAlbumClick: () => void; onIntelligence: () => void
 }) {
   const [hovered, setHovered] = useState(false)
   const { library } = useLibraryStore()
@@ -213,6 +217,7 @@ function SongRow({ song, index, allSongs, isCurrentSong, isPlaying, onPlay, onAr
           {song.format.toUpperCase().slice(0, 4)}
         </span>
       </div>
+      <button onClick={event => { event.stopPropagation(); onIntelligence() }} title="Track intelligence" style={{ width: 24, flexShrink: 0, color: hovered ? 'var(--accent)' : 'var(--text-tertiary)', fontSize: 14, opacity: hovered ? 1 : .65 }}>ⓘ</button>
     </div>
   )
 }

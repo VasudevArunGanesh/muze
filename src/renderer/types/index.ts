@@ -17,6 +17,35 @@ export interface Song {
   review?: string
   playCount: number
   lastPlayed?: string
+  musicBrainzRecordingId?: string
+  musicBrainzReleaseId?: string
+  musicBrainzArtistId?: string
+}
+
+export interface TrackIntelligence {
+  file: {
+    id: string
+    path: string
+    format: string | null
+    durationSeconds: number | null
+    sizeBytes: number
+    fingerprintGenerated: boolean
+    contentHashPrefix: string
+  }
+  recording: {
+    id: string
+    title: string
+    musicBrainzId: string | null
+    artists: string[]
+    featuredArtists?: string[]
+    releases: string[]
+    genres: string[]
+    tags: string[]
+    works: string[]
+  } | null
+  matches: Array<{ provider: string; confidence: number }>
+  enrichment: Array<{ provider: string; status: string; attempts: number; lastError: string | null }>
+  acoustIdTrackId: string | null
 }
 
 export interface Album {
@@ -49,12 +78,15 @@ export interface Library {
   scannedAt: string
 }
 
+export type LyricsFontStyle = 'sans' | 'serif' | 'mono' | 'classic' | 'rounded' | 'script'
+
 export interface AppSettings {
   musicPath: string
   volume: number
   theme: 'dark'          // dark only for now
   accentColor: string    // hex e.g. '#c8a96e'
   fontSize: number       // base px, 13–18
+  lyricsFontStyle: LyricsFontStyle
 }
 
 export interface LyricsRequest {
@@ -172,7 +204,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   volume: 0.8,
   theme: 'dark',
   accentColor: '#c8a96e',
-  fontSize: 14
+  fontSize: 14,
+  lyricsFontStyle: 'sans'
 }
 
 export const ACCENT_PRESETS = [
@@ -186,4 +219,65 @@ export const ACCENT_PRESETS = [
   { name: 'White',   value: '#e8e8e8' },
 ]
 
-export type ViewType = 'artists' | 'albums' | 'songs' | 'rated' | 'recent'
+export type ViewType = 'artists' | 'albums' | 'songs' | 'rated' | 'recent' | 'graph'
+
+export interface GraphNode {
+  id: string
+  type: string
+  name: string
+  provider: string
+  artist_name?: string
+}
+
+export interface GraphEdge {
+  source: string
+  target: string
+  relation: string
+  confidence: number
+  provider: string
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
+export interface GenreDistribution {
+  genre: string
+  trackCount: number
+  artistCount: number
+}
+
+export interface EnrichmentDashboard {
+  totalFiles: number
+  entityCounts: Array<{ type: string; count: number }>
+  enrichmentByProvider: Array<{ provider: string; status: string; count: number }>
+  matchRate: {
+    musicbrainz: { matched: number; total: number }
+    acoustid: { matched: number; total: number }
+  }
+  topGenres: Array<{ name: string; count: number }>
+  topTags: Array<{ name: string; count: number }>
+  recentEnrichments: Array<{ name: string; provider: string; status: string }>
+}
+
+export interface EntityPlayableTracks {
+  entityId: string
+  entityName: string
+  entityType: string
+  songIds: string[]
+}
+
+export interface SonicWalkStep {
+  songId: string
+  reason: string
+}
+
+export interface GraphPathResult {
+  found: boolean
+  degrees: number
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+  playableSongIds: string[]
+}
+

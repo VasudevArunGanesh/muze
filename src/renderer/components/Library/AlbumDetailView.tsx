@@ -3,6 +3,7 @@ import { clearCoverArtCache, useCoverArt } from '../../hooks/useCoverArt'
 import { usePlayerStore } from '../../store/playerStore'
 import { useLibraryStore } from '../../store/libraryStore'
 import { RatingWidget } from '../Rating/RatingWidget'
+import { TrackIntelligenceModal } from '../Knowledge/TrackIntelligenceModal'
 import { formatDuration, getFormatColor, pluralise } from '../../utils/format'
 import type { Album, Song } from '../../types'
 
@@ -14,6 +15,7 @@ export function AlbumDetailView({ album, onBack }: Props) {
   const { updateAlbumCover, updateAlbumRating } = useLibraryStore()
   const [albumRating, setAlbumRating] = useState(0)
   const [showRatingPanel, setShowRatingPanel] = useState(false)
+  const [intelligenceSong, setIntelligenceSong] = useState<Song | null>(null)
 
   const totalDuration = album.songs.reduce((n, s) => n + s.duration, 0)
 
@@ -38,7 +40,7 @@ export function AlbumDetailView({ album, onBack }: Props) {
     updateAlbumCover(album.id, result.imagePath)
   }
 
-  return (
+  return (<>
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }} className="fade-in">
 
       {/* ── Back button row — properly placed, not absolute ── */}
@@ -101,7 +103,7 @@ export function AlbumDetailView({ album, onBack }: Props) {
 
       {/* Track list header */}
       <div style={{
-        display: 'grid', gridTemplateColumns: '40px 1fr 90px 60px 56px',
+        display: 'grid', gridTemplateColumns: '40px 1fr 90px 60px 56px 32px',
         gap: 8, padding: '8px 32px',
         borderBottom: '1px solid var(--border)',
         fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)',
@@ -113,6 +115,7 @@ export function AlbumDetailView({ album, onBack }: Props) {
         <span style={{ textAlign: 'right' }}>Rating</span>
         <span style={{ textAlign: 'right' }}>Time</span>
         <span style={{ textAlign: 'center' }}>Format</span>
+        <span aria-label="Track intelligence" />
       </div>
 
       {/* Track list */}
@@ -123,16 +126,18 @@ export function AlbumDetailView({ album, onBack }: Props) {
             isCurrentSong={currentSong?.id === song.id}
             isPlaying={currentSong?.id === song.id && isPlaying}
             onPlay={() => playSong(song, album.songs)}
+            onIntelligence={() => setIntelligenceSong(song)}
           />
         ))}
       </div>
     </div>
-  )
+    {intelligenceSong && <TrackIntelligenceModal song={intelligenceSong} onClose={() => setIntelligenceSong(null)} />}
+  </>)
 }
 
-function TrackRow({ song, index, isCurrentSong, isPlaying, onPlay }: {
+function TrackRow({ song, index, isCurrentSong, isPlaying, onPlay, onIntelligence }: {
   song: Song; index: number
-  isCurrentSong: boolean; isPlaying: boolean; onPlay: () => void
+  isCurrentSong: boolean; isPlaying: boolean; onPlay: () => void; onIntelligence: () => void
 }) {
   const [hovered, setHovered] = useState(false)
   const [songRating, setSongRating] = useState(song.rating ?? 0)
@@ -158,7 +163,7 @@ function TrackRow({ song, index, isCurrentSong, isPlaying, onPlay }: {
         onMouseLeave={() => setHovered(false)}
         onDoubleClick={onPlay}
         style={{
-          display: 'grid', gridTemplateColumns: '40px 1fr 90px 60px 56px',
+          display: 'grid', gridTemplateColumns: '40px 1fr 90px 60px 56px 32px',
           gap: 8, padding: '9px 32px', alignItems: 'center',
           background: isCurrentSong ? 'var(--accent-glow)' : hovered ? 'var(--bg-elevated)' : 'transparent',
           cursor: 'pointer', transition: 'background var(--transition)'
@@ -198,6 +203,7 @@ function TrackRow({ song, index, isCurrentSong, isPlaying, onPlay }: {
             {song.format.toUpperCase().slice(0, 4)}
           </span>
         </div>
+        <button onClick={event => { event.stopPropagation(); onIntelligence() }} title="Track intelligence" style={{ color: hovered ? 'var(--accent)' : 'var(--text-tertiary)', fontSize: 14, opacity: hovered ? 1 : .65 }}>ⓘ</button>
       </div>
 
       {showRating && (

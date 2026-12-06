@@ -12,6 +12,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'songs',   label: 'Songs',   icon: '♪' },
 ]
 const DISCOVER_ITEMS: NavItem[] = [
+  { id: 'graph',  label: 'Graph',  icon: '◈' },
   { id: 'rated',  label: 'Rated',  icon: '★' },
   { id: 'recent', label: 'Recent', icon: '◷' },
 ]

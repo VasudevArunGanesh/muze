@@ -30,6 +30,19 @@ contextBridge.exposeInMainWorld("muze", {
   getRecentlyPlayed: (limit: number) =>
     ipcRenderer.invoke("get-recently-played", limit),
 
+  getKnowledgeGraphSummary: () => ipcRenderer.invoke("get-knowledge-graph-summary"),
+
+  getTrackIntelligence: (songId: string) => ipcRenderer.invoke("get-track-intelligence", songId),
+
+  getGraphNeighborhood: (entityId: string, depth?: number) => ipcRenderer.invoke("get-graph-neighborhood", entityId, depth),
+  getGraphOverview: () => ipcRenderer.invoke("get-graph-overview"),
+  getGenreDistribution: () => ipcRenderer.invoke("get-genre-distribution"),
+  getEnrichmentDashboard: () => ipcRenderer.invoke("get-enrichment-dashboard"),
+  searchGraphEntities: (query: string, limit?: number) => ipcRenderer.invoke("search-graph-entities", query, limit),
+  getEntityPlayableTracks: (entityId: string, limit?: number) => ipcRenderer.invoke("get-entity-playable-tracks", entityId, limit),
+  getSonicWalkNext: (seedSongId: string, excludeSongIds?: string[]) => ipcRenderer.invoke("get-sonic-walk-next", seedSongId, excludeSongIds),
+  findGraphPath: (sourceId: string, targetId: string) => ipcRenderer.invoke("find-graph-path", sourceId, targetId),
+
   getLyrics: (request: unknown) => ipcRenderer.invoke("get-lyrics", request),
 
   getYoutubeInfo: (url: string) => ipcRenderer.invoke("yt-fetch-info", url),

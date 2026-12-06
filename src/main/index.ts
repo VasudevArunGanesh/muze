@@ -1,3 +1,4 @@
+    import 'dotenv/config';
 import {
   app,
   BrowserWindow,
@@ -17,7 +18,19 @@ import {
   saveAlbumRating,
   recordPlay,
   getRecentlyPlayed,
+  getKnowledgeGraphSummary,
+  getTrackIntelligence,
+  getGraphNeighborhood,
+  getGraphOverview,
+  getGenreDistribution,
+  getEnrichmentDashboard,
+  searchGraphEntities,
+  getEntityPlayableTracks,
+  getSonicWalkNext,
+  findGraphPath,
+  synchronizeLibraryGraph,
 } from "./database";
+import { processEnrichmentQueue } from "./enrichment";
 import {
   fetchVideoInfo,
   fetchPlaylistInfo,
@@ -28,6 +41,7 @@ import {
   type YoutubePlaylistDownloadRequest,
 } from "./youtubeDownloader";
 import { createReadStream, readFileSync, existsSync, statSync, writeFileSync } from "fs";
+import { Readable } from "stream";
 
 interface LyricsRequest {
   artistName: string;
@@ -105,6 +119,12 @@ const MEDIA_CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Range",
   "Cross-Origin-Resource-Policy": "cross-origin",
 };
+
+function createMediaStream(filePath: string, start?: number, end?: number) {
+  // Response expects a Web ReadableStream. Passing the Node fs stream directly
+  // lets undici close it twice when a seek aborts an in-flight range request.
+  return Readable.toWeb(createReadStream(filePath, { start, end })) as ReadableStream<Uint8Array>;
+}
 
 // ── Window state persistence ─────────────────────────────────────────────────
 interface WindowState {
@@ -214,6 +234,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle("scan-library", async (_event, musicPath: string, options?: { organize?: boolean }) => {
     try {
       const library = await scanLibrary(musicPath, organizeLogPath, options?.organize !== false);
+      console.info(`[KnowledgeGraph] Library scan completed: ${library.totalSongs} tracks. Starting background graph indexing.`);
+      // Graph indexing runs after the UI receives the scan result. It reads
+      // large media files asynchronously and failures must not crash Muze.
+      void synchronizeLibraryGraph(library)
+        .then(() => processEnrichmentQueue())
+        .catch((error) => console.error("Knowledge graph indexing failed:", error));
       return { success: true, data: library };
     } catch (err) {
       return {
@@ -289,6 +315,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle("get-recently-played", (_e, limit: number) =>
     getRecentlyPlayed(limit),
   );
+  ipcMain.handle("get-knowledge-graph-summary", () => getKnowledgeGraphSummary());
+  ipcMain.handle("get-track-intelligence", (_event, songId: string) => getTrackIntelligence(songId));
+  ipcMain.handle("get-graph-neighborhood", (_e, entityId: string, depth?: number) => getGraphNeighborhood(entityId, depth));
+  ipcMain.handle("get-graph-overview", () => getGraphOverview());
+  ipcMain.handle("get-genre-distribution", () => getGenreDistribution());
+  ipcMain.handle("get-enrichment-dashboard", () => getEnrichmentDashboard());
+  ipcMain.handle("search-graph-entities", (_e, query: string, limit?: number) => searchGraphEntities(query, limit));
+  ipcMain.handle("get-entity-playable-tracks", (_e, entityId: string, limit?: number) => getEntityPlayableTracks(entityId, limit));
+  ipcMain.handle("get-sonic-walk-next", (_e, seedSongId: string, excludeSongIds?: string[]) => getSonicWalkNext(seedSongId, excludeSongIds));
+  ipcMain.handle("find-graph-path", (_e, sourceId: string, targetId: string) => findGraphPath(sourceId, targetId));
 
   ipcMain.handle("get-lyrics", async (_event, request: LyricsRequest) => {
     const controller = new AbortController();
@@ -428,6 +464,7 @@ function registerIpcHandlers(): void {
     theme: "dark",
     accentColor: "#c8a96e",
     fontSize: 14,
+    lyricsFontStyle: "sans",
   };
 
   function loadSettings() {
@@ -479,7 +516,7 @@ app.whenReady().then(async () => {
         });
       }
 
-      return new Response(createReadStream(filePath, { start, end }) as any, {
+      return new Response(createMediaStream(filePath, start, end), {
         status: 206,
         headers: {
           ...MEDIA_CORS_HEADERS,
@@ -491,7 +528,7 @@ app.whenReady().then(async () => {
       });
     }
 
-    return new Response(createReadStream(filePath) as any, {
+    return new Response(createMediaStream(filePath), {
       headers: {
         ...MEDIA_CORS_HEADERS,
         "Accept-Ranges": "bytes",

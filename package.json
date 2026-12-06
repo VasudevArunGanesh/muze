@@ -1,32 +1,40 @@
 {
   "name": "muze",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "A beautiful local music player",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "rebuild:native": "electron-rebuild -f -w better-sqlite3 --version 42.3.0",
+    "postinstall": "npm run rebuild:native",
     "preview": "electron-vite preview",
     "dist": "npm run build && electron-builder",
     "dist:win": "npm run build && electron-builder --win"
   },
   "dependencies": {
+    "@types/d3-force": "^3.0.10",
+    "better-sqlite3": "^12.11.1",
+    "d3-force": "^3.0.1",
+    "dotenv": "^17.4.2",
     "ffmpeg-static": "^5.3.0",
     "howler": "^2.2.4",
     "music-metadata": "^10.5.0",
     "node-id3": "^0.2.9",
     "raindrop-fx": "^1.0.8",
+    "react-force-graph-2d": "^1.29.2",
     "yt-dlp-wrap": "^2.3.12",
     "zustand": "^4.5.2"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.0.4",
+    "@types/better-sqlite3": "^7.6.13",
     "@types/howler": "^2.2.11",
     "@types/node": "^20.12.7",
     "@types/react": "^18.3.1",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.2.1",
-    "electron": "^30.5.1",
+    "electron": "^42.3.0",
     "electron-builder": "^24.13.3",
     "electron-vite": "^2.1.0",
     "react": "^18.3.1",
@@ -56,6 +64,9 @@
         "from": "resources/",
         "to": "resources/"
       }
+    ],
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**"
     ]
   }
 }

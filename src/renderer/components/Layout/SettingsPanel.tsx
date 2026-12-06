@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { ACCENT_PRESETS } from '../../types'
 import { applySettings } from '../../App'
 import type { AppSettings } from '../../types'
@@ -15,19 +15,36 @@ export function SettingsPanel({ settings, onSettingsChange, onClose }: Props) {
   const [localAccent, setLocalAccent] = useState(settings.accentColor)
   const [customHex, setCustomHex] = useState('')
   const [fontSize, setFontSize] = useState(settings.fontSize)
+  const [lyricsFontStyle, setLyricsFontStyle] = useState(settings.lyricsFontStyle)
   const [organizeStatus, setOrganizeStatus] = useState<string | null>(null)
   const [isUndoingOrganize, setIsUndoingOrganize] = useState(false)
 
+  // Close on Escape key
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
   function applyAccent(color: string) {
     setLocalAccent(color)
-    const next = { ...settings, accentColor: color, fontSize }
+    const next = { ...settings, accentColor: color, fontSize, lyricsFontStyle }
     applySettings(next)    // live preview
     onSettingsChange(next)
   }
 
   function applyFontSize(size: number) {
     setFontSize(size)
-    const next = { ...settings, fontSize: size, accentColor: localAccent }
+    const next = { ...settings, fontSize: size, accentColor: localAccent, lyricsFontStyle }
+    applySettings(next)    // live preview
+    onSettingsChange(next)
+  }
+
+  function applyLyricsFontStyle(style: AppSettings['lyricsFontStyle']) {
+    setLyricsFontStyle(style)
+    const next = { ...settings, fontSize, accentColor: localAccent, lyricsFontStyle: style }
     applySettings(next)    // live preview
     onSettingsChange(next)
   }
@@ -41,7 +58,7 @@ export function SettingsPanel({ settings, onSettingsChange, onClose }: Props) {
   async function handleChangeFolder() {
     const path = await window.muze.openMusicFolder()
     if (path) {
-      const newSettings = { ...settings, musicPath: path, accentColor: localAccent, fontSize }
+      const newSettings = { ...settings, musicPath: path, accentColor: localAccent, fontSize, lyricsFontStyle }
       onSettingsChange(newSettings)
       onClose()
       await scanLibrary(path)
@@ -86,14 +103,28 @@ export function SettingsPanel({ settings, onSettingsChange, onClose }: Props) {
         boxShadow: '-8px 0 32px rgba(0,0,0,0.6)',
         animation: 'slideInRight 180ms ease'
       }}>
-        {/* Header */}
+        {/* Header - padded 44px from top so it sits safely below window controls */}
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: '20px 20px 16px',
+          padding: '44px 20px 16px',
           borderBottom: '1px solid var(--border)'
         }}>
-          <h2 style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>Settings</h2>
-
+          <h2 style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>Settings</h2>
+          <button
+            onClick={onClose}
+            className="btn-ghost"
+            style={{
+              padding: '4px 10px',
+              fontSize: 12,
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-secondary)',
+              cursor: 'pointer'
+            }}
+            title="Close Settings (Esc)"
+          >
+            ✕ Close
+          </button>
         </div>
 
         <div style={{ flex: 1, overflow: 'hidden auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 28 }}>
@@ -198,6 +229,42 @@ export function SettingsPanel({ settings, onSettingsChange, onClose }: Props) {
             </div>
             <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 10 }}>
               Scales the entire interface proportionally.
+            </p>
+          </section>
+
+          {/* ── Lyrics font ── */}
+          <section>
+            <Label>Lyrics font</Label>
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              {[
+                { label: 'Sans', value: 'sans' as const, family: "'DM Sans', system-ui, sans-serif" },
+                { label: 'Serif', value: 'serif' as const, family: "Georgia, 'Times New Roman', serif" },
+                { label: 'Mono', value: 'mono' as const, family: "'DM Mono', monospace" },
+                { label: 'Classic', value: 'classic' as const, family: "'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif" },
+                { label: 'Rounded', value: 'rounded' as const, family: "'Trebuchet MS', 'Arial Rounded MT Bold', system-ui, sans-serif" },
+                { label: 'Script', value: 'script' as const, family: "'Segoe Print', 'Bradley Hand', cursive" },
+              ].map(opt => (
+                <button
+                  key={opt.value}
+                  onClick={() => applyLyricsFontStyle(opt.value)}
+                  style={{
+                    padding: '8px 14px',
+                    borderRadius: 999,
+                    fontSize: 13,
+                    fontFamily: opt.family,
+                    background: lyricsFontStyle === opt.value ? 'var(--accent)' : 'var(--bg-elevated)',
+                    color: lyricsFontStyle === opt.value ? '#000' : 'var(--text-secondary)',
+                    border: `1px solid ${lyricsFontStyle === opt.value ? 'transparent' : 'var(--border-mid)'}`,
+                    cursor: 'pointer',
+                    transition: 'all var(--transition)'
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <p style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 10 }}>
+              Applies only to lyrics in fullscreen and the RainGlass overlay.
             </p>
           </section>
 

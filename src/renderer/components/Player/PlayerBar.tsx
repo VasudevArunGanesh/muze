@@ -20,6 +20,9 @@ export function PlayerBar({
     volume,
     shuffle,
     repeat,
+    sonicWalk,
+    sonicWalkReason,
+    sonicWalkLoading,
     togglePlay,
     next,
     prev,
@@ -27,6 +30,7 @@ export function PlayerBar({
     setVolume,
     toggleShuffle,
     cycleRepeat,
+    toggleSonicWalk,
   } = usePlayerStore();
 
   const {
@@ -122,7 +126,8 @@ export function PlayerBar({
         height: 88,
         background: "var(--bg-surface)",
         borderTop: "1px solid var(--border)",
-        display: "flex",
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)",
         alignItems: "center",
         padding: "0 24px",
         gap: 20,
@@ -178,8 +183,9 @@ export function PlayerBar({
           display: "flex",
           alignItems: "center",
           gap: 14,
-          width: 240,
-          flexShrink: 0,
+          minWidth: 0,
+          justifySelf: "start",
+          maxWidth: "100%",
         }}
       >
         {/* Cover — clicking goes to album */}
@@ -271,16 +277,47 @@ export function PlayerBar({
               {artist?.name ?? ""}
             </NowPlayingLink>
           )}
+
+          {/* Sonic Walk live reason indicator */}
+          {sonicWalk && (
+            <div
+              title="Sonic Walk is steering your queue via the Knowledge Graph"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 5,
+                marginTop: 3,
+                fontSize: 10,
+                fontWeight: 600,
+                color: "var(--accent)",
+                maxWidth: "100%",
+                minWidth: 0,
+              }}
+            >
+              <span style={{ flexShrink: 0 }}>◈</span>
+              <span
+                style={{
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {sonicWalkLoading
+                  ? "Walking graph…"
+                  : `Sonic Walk${sonicWalkReason ? ` · ${sonicWalkReason}` : ""}`}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* ── Controls (centred) ── */}
       <div
         style={{
-          flex: 1,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
+          justifySelf: "center",
           gap: 8,
         }}
       >
@@ -437,17 +474,46 @@ export function PlayerBar({
         </div>
       </div>
 
-      {/* ── Volume ── */}
+      {/* ── Volume & Utilities ── */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
           gap: 8,
-          width: 214,
-          flexShrink: 0,
+          justifySelf: "end",
           justifyContent: "flex-end",
         }}
       >
+        <Ctrl
+          onClick={() => {
+            if (currentSong) toggleSonicWalk();
+          }}
+          title={
+            sonicWalk
+              ? "Sonic Walk ON — click to disable graph radio"
+              : currentSong
+                ? "Start Sonic Walk (Graph Radio from current track)"
+                : "Play a track to start Sonic Walk"
+          }
+          active={sonicWalk}
+        >
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="5" cy="12" r="2.5" />
+            <circle cx="19" cy="6" r="2.5" />
+            <circle cx="19" cy="18" r="2.5" />
+            <path d="M7.3 11 16.7 7" />
+            <path d="M7.3 13 16.7 17" />
+          </svg>
+        </Ctrl>
         <Ctrl onClick={onFullscreen} title="Fullscreen player">
           <svg
             width="18"

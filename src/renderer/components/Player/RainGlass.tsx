@@ -54,7 +54,7 @@ async function ensureSingleton(
       background,
       spawnSize: [30, 80],
       spawnInterval: [0.1, 0.2],
-      mistBlurStep: 5,
+      mistBlurStep: 2,
       dropletsPerSecond: 100,
     });
     singleton = { canvas, fx, background };

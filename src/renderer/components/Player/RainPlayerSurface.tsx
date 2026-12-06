@@ -1,17 +1,74 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePlayerStore } from "../../store/playerStore";
 import { useCoverArt } from "../../hooks/useCoverArt";
 import { useLibraryStore } from "../../store/libraryStore";
 import { useNavStore } from "../../store/navStore";
 import { formatDuration } from "../../utils/format";
 import { RainGlass } from "./RainGlass";
+import { AudioSpectrum } from "./AudioSpectrum";
+import { FullscreenLyricsOverlay } from "./FullscreenLyricsOverlay";
 
 type Variant = "mini" | "fullscreen";
+type FullscreenOverlay = "rain" | "lyrics" | "spectrum";
 
 interface Props {
   variant: Variant;
   onExit?: () => void;
   onExpand?: () => void;
+}
+
+const FULLSCREEN_IDLE_DELAY_MS = 10_000;
+
+function useFullscreenIdleControls(isFullscreen: boolean) {
+  const [controlsHidden, setControlsHidden] = useState(false);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      setControlsHidden(false);
+      return;
+    }
+
+    const clearIdleTimer = () => {
+      if (idleTimerRef.current !== null) {
+        clearTimeout(idleTimerRef.current);
+      }
+    };
+
+    const startIdleTimer = () => {
+      clearIdleTimer();
+      idleTimerRef.current = setTimeout(
+        () => setControlsHidden(true),
+        FULLSCREEN_IDLE_DELAY_MS,
+      );
+    };
+
+    const noteActivity = () => {
+      setControlsHidden(false);
+      startIdleTimer();
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      "mousemove",
+      "mousedown",
+      "wheel",
+      "keydown",
+      "touchstart",
+    ];
+    activityEvents.forEach((eventName) =>
+      window.addEventListener(eventName, noteActivity, { passive: true }),
+    );
+    startIdleTimer();
+
+    return () => {
+      clearIdleTimer();
+      activityEvents.forEach((eventName) =>
+        window.removeEventListener(eventName, noteActivity),
+      );
+    };
+  }, [isFullscreen]);
+
+  return controlsHidden;
 }
 
 export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
@@ -30,6 +87,7 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
     w: window.innerWidth,
     h: window.innerHeight,
   });
+  const [overlay, setOverlay] = useState<FullscreenOverlay>("rain");
 
   useEffect(() => {
     const onResize = () =>
@@ -59,6 +117,12 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
   const coverSrc = albumCover ?? artistImage;
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
   const isFullscreen = variant === "fullscreen";
+  const controlsHidden = useFullscreenIdleControls(isFullscreen);
+  const controlsVisibilityStyle: React.CSSProperties = {
+    opacity: controlsHidden ? 0 : 1,
+    pointerEvents: controlsHidden ? "none" : "auto",
+    transition: "opacity 220ms ease",
+  };
 
   function goToArtist() {
     if (!artist) return;
@@ -78,6 +142,7 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
+        cursor: controlsHidden ? "none" : "auto",
       }}
     >
       {coverSrc && (
@@ -109,6 +174,11 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
         }}
       />
 
+      {isFullscreen && overlay === "lyrics" && (
+        <FullscreenLyricsOverlay hideUnavailable={controlsHidden} />
+      )}
+      {isFullscreen && overlay === "spectrum" && <AudioSpectrum />}
+
       <div
         style={
           {
@@ -117,11 +187,15 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
             left: 0,
             right: 0,
             height: isFullscreen ? 52 : 36,
-            zIndex: 4,
+            zIndex: 6,
             WebkitAppRegion: variant === "mini" ? "drag" : "no-drag",
+            ...controlsVisibilityStyle,
           } as React.CSSProperties & { WebkitAppRegion?: string }
         }
       >
+        {isFullscreen && (
+          <OverlaySwitcher overlay={overlay} onChange={setOverlay} />
+        )}
         {onExpand && (
           <WindowAction
             title="Maximize to main window"
@@ -146,7 +220,7 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
         )}
       </div>
 
-      <div
+      {(!isFullscreen || overlay === "rain") && <div
         style={{
           position: "relative",
           zIndex: 3,
@@ -157,6 +231,7 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
           justifyContent: "center",
           padding: isFullscreen ? "56px 40px 40px" : "40px 16px 12px",
           gap: isFullscreen ? 22 : 10,
+          ...controlsVisibilityStyle,
         }}
       >
         <div
@@ -373,7 +448,64 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
             <span>{formatDuration(duration)}</span>
           </div>
         </div>
-      </div>
+      </div>}
+    </div>
+  );
+}
+
+function OverlaySwitcher({
+  overlay,
+  onChange,
+}: {
+  overlay: FullscreenOverlay;
+  onChange: (overlay: FullscreenOverlay) => void;
+}) {
+  const options: { value: FullscreenOverlay; label: string; title: string }[] = [
+    { value: "rain", label: "Rain", title: "Rain overlay" },
+    { value: "lyrics", label: "Lyrics", title: "Lyrics overlay" },
+    { value: "spectrum", label: "Spectrum", title: "Audio spectrum overlay" },
+  ];
+
+  return (
+    <div
+      style={
+        {
+          position: "absolute",
+          top: 12,
+          left: 18,
+          display: "flex",
+          gap: 4,
+          padding: 4,
+          borderRadius: 999,
+          background: "rgba(0,0,0,0.28)",
+          border: "1px solid rgba(255,255,255,0.12)",
+          backdropFilter: "blur(12px)",
+          WebkitAppRegion: "no-drag",
+        } as React.CSSProperties & { WebkitAppRegion?: string }
+      }
+    >
+      {options.map((option) => {
+        const selected = overlay === option.value;
+        return (
+          <button
+            key={option.value}
+            onClick={() => onChange(option.value)}
+            title={option.title}
+            aria-pressed={selected}
+            style={{
+              padding: "6px 10px",
+              borderRadius: 999,
+              background: selected ? "var(--accent)" : "transparent",
+              color: selected ? "#000" : "rgba(255,255,255,0.72)",
+              fontSize: 12,
+              fontWeight: 700,
+              transition: "background var(--transition), color var(--transition)",
+            }}
+          >
+            {option.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

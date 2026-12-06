@@ -10,6 +10,7 @@ import { AlbumView } from "../Library/AlbumView";
 import { AllSongsView } from "../Library/AllSongsView";
 import { RatedView } from "../Library/RatedView";
 import { RecentView } from "../Library/RecentView";
+import { KnowledgeGraphView } from "../Knowledge/KnowledgeGraphView";
 import { ScanningOverlay } from "./ScanningOverlay";
 import { YoutubeDownloadModal } from "../Download/YoutubeDownloadModal";
 import { useLibraryStore } from "../../store/libraryStore";
@@ -32,6 +33,7 @@ const VIEW_MAP: Record<string, () => JSX.Element> = {
   songs: () => <AllSongsView />,
   rated: () => <RatedView />,
   recent: () => <RecentView />,
+  graph: () => <KnowledgeGraphView />,
 };
 
 export function AppLayout({ settings, onSettingsChange }: Props) {
@@ -78,7 +80,8 @@ export function AppLayout({ settings, onSettingsChange }: Props) {
       style={{
         display: "flex",
         flexDirection: "column",
-        height: "100vh",
+        width: "var(--app-viewport-width, 100vw)",
+        height: "var(--app-viewport-height, 100vh)",
         overflow: "hidden",
         background: "var(--bg-base)",
       }}

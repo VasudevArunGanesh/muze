@@ -9,6 +9,15 @@ import type { AppSettings } from './types'
 export function applySettings(s: AppSettings) {
   const root = document.documentElement
 
+  const lyricsFontFamilies = {
+    sans: "'DM Sans', system-ui, sans-serif",
+    serif: "Georgia, 'Times New Roman', serif",
+    mono: "'DM Mono', monospace",
+    classic: "'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif",
+    rounded: "'Trebuchet MS', 'Arial Rounded MT Bold', system-ui, sans-serif",
+    script: "'Segoe Print', 'Bradley Hand', cursive",
+  } as const
+
   // Accent colour + derived rgba variants
   root.style.setProperty('--accent', s.accentColor)
   const hex = s.accentColor.replace('#', '')
@@ -17,11 +26,21 @@ export function applySettings(s: AppSettings) {
   const b = parseInt(hex.slice(4, 6), 16) || 110
   root.style.setProperty('--accent-dim',  `rgba(${r},${g},${b},0.15)`)
   root.style.setProperty('--accent-glow', `rgba(${r},${g},${b},0.08)`)
+  root.style.setProperty('--lyrics-font-family', lyricsFontFamilies[s.lyricsFontStyle])
 
-  // Font size: set on <html> so all rem/em units scale.
-  // Also expose as --font-base for any component that needs it.
-  root.style.fontSize = `${s.fontSize}px`
+  // Most of the interface uses fixed pixel values, so changing only the root
+  // font size does not affect it. Electron's Chromium renderer supports zoom,
+  // which makes this setting scale both fixed-pixel and rem-based UI. Keep the
+  // root size stable so rem-based controls are not scaled twice.
+  root.style.fontSize = '14px'
   root.style.setProperty('--font-base', `${s.fontSize}px`)
+  const scale = s.fontSize / 14
+  root.style.setProperty('--ui-scale', String(scale))
+  // Compensate for zoom's enlarged layout viewport so fixed bottom UI remains
+  // within the native window at every font-size setting.
+  root.style.setProperty('--app-viewport-width', `${100 / scale}vw`)
+  root.style.setProperty('--app-viewport-height', `${100 / scale}vh`)
+  document.body.style.zoom = String(scale)
 }
 
 export default function App() {

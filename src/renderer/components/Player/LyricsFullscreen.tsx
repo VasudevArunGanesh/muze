@@ -59,6 +59,7 @@ export function LyricsFullscreen({ onClose }: { onClose: () => void }) {
       zIndex: 50,
       background: 'radial-gradient(circle at top left, var(--accent-glow), transparent 38%), var(--bg-base)',
       color: 'var(--text-primary)',
+      fontFamily: 'var(--lyrics-font-family)',
       display: 'flex',
       flexDirection: 'column',
     }}>
@@ -162,11 +163,9 @@ function SyncedLyrics({ lines, activeIndex, activeLineRef, onLineClick }: {
       overflowY: 'auto',
       padding: '42vh 32px',
       scrollBehavior: 'smooth',
-    }}>
+    }} className="lyrics-scroll-area">
       {lines.map((line, index) => {
         const isActive = index === activeIndex
-        const isPast = index < activeIndex
-
         return (
           <div
             key={`${line.time}-${index}`}
@@ -182,8 +181,8 @@ function SyncedLyrics({ lines, activeIndex, activeLineRef, onLineClick }: {
               fontSize: isActive ? 34 : 24,
               lineHeight: 1.25,
               fontWeight: isActive ? 800 : 500,
-              color: isActive ? 'var(--text-primary)' : isPast ? 'var(--text-tertiary)' : 'var(--text-secondary)',
-              opacity: isActive ? 1 : isPast ? 0.34 : 0.72,
+              color: isActive ? 'var(--accent)' : 'var(--text-tertiary)',
+              opacity: isActive ? 1 : 0.6,
               cursor: 'pointer',
               transition: 'font-size 180ms ease, opacity 180ms ease, color 180ms ease',
             }}
@@ -214,7 +213,7 @@ function PlainLyrics({ lyrics }: { lyrics: LyricsData }) {
       lineHeight: 1.65,
       color: 'var(--text-secondary)',
       userSelect: 'text',
-    }}>
+    }} className="lyrics-scroll-area">
       {text}
     </div>
   )

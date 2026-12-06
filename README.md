@@ -50,7 +50,36 @@ The fullscreen player expands the mini player aesthetic across the whole display
 
 ![Muze ratings placeholder](docs/images/ratings-view.png)
 
-Rate songs and albums, write short reviews, and return to recently played tracks. Muze stores ratings, reviews, play history, and play counts locally in your app data directory.
+Rate songs and albums, write short reviews, and return to recently played tracks. Muze stores ratings, reviews, play history, and play counts locally in your app data directory (`muze-knowledge.db`).
+
+### Local Knowledge Graph & Graph Explorer
+
+![Muze graph explorer placeholder](docs/images/graph-explorer.png)
+
+Muze indexes your local library into a local-first SQLite knowledge graph connecting files, recordings, primary and featured artists, collaborations, releases, works, genres, tags, ratings, and play events.
+
+- **Interactive Graph Explorer:** Opens with a clean overview of artists linked by shared genres (`shares_genre`). Click any node to expand up to 25 top connections onto the canvas, or click an expanded node to collapse its branch.
+- **Featured Artists & Collaborations:** Automatically extracts and links featured/guest artists (`featured_artist` and `collaborated_with` edges) from MusicBrainz credits and local track metadata without merging artist names together.
+- **Focused Search & Entity Filters:** Search across artists, tracks, releases, and genres with deduplicated results; selecting a result isolates its neighborhood on the canvas, or filter visible entity types dynamically.
+- **Play Neighborhood:** Inspect any Artist, Genre, Tag, Release, Work, or Track in the right detail sidebar and click **Play Neighborhood** (or **+ Queue**) to play all connected local tracks immediately.
+
+### Sonic Walk (Graph-Powered Radio)
+
+Turn on **Sonic Walk** from the player bar or any node in the Graph Explorer sidebar to start an endless radio session guided by your knowledge graph. Each next track is chosen across collaborations, shared genres, shared tags, and two-hop artist bridges—weighted by your personal ratings, recency avoidance, and artist variety—with a live indicator in the player bar explaining *why* the current track was chosen.
+
+### Six Degrees of Music
+
+![Muze six degrees placeholder](docs/images/six-degrees.png)
+
+Find the shortest musical connection between any two artists, tracks, albums, or genres in your library using the **6 Degrees** panel in the Graph Explorer (or **Path** in any node's detail sidebar). Muze traces and highlights the chain on the canvas and builds a **Play This Bridge** transition playlist stepping from start to destination.
+
+### Genre Galaxy, Enrichment Intelligence & Track Intelligence
+
+![Muze genre galaxy placeholder](docs/images/genre-galaxy.png)
+
+- **Genre Galaxy:** Visualizes the distribution of genres across your tracks and artists.
+- **Enrichment Intelligence:** Tracks local indexing progress, entity/edge counts, and background resolution against MusicBrainz and AcoustID (`fpcalc` Chromaprint audio fingerprinting).
+- **Track Intelligence:** Open detailed provenance on any song to see its canonical MusicBrainz ID, primary and featured artists, genres, tags, works, local file hash, and AcoustID fingerprint status.
 
 ### Customization
 
@@ -118,6 +147,11 @@ cd muze
 npm install
 ```
 
+### Graph Enrichment
+
+- need to download and paste fpcalc.exe at ./resources/bin
+- [`fpcalc zip`](https://getmusicbee.com/download/plugins/fpcalc.zip)
+
 ### YouTube download feature
 
 The download feature needs two extra packages on top of the base install:
@@ -130,8 +164,6 @@ npm install ffmpeg-static node-id3
 - **node-id3** writes the ID3 tags (title, artist, album, track number, embedded cover art) onto the finished file.
 
 `yt-dlp` itself isn't an npm dependency — Muze downloads the standalone executable directly from its GitHub releases the first time the feature is used, and caches it in the app's user-data folder for every download after that.
-
-See [`YOUTUBE_DOWNLOAD_SETUP.md`](YOUTUBE_DOWNLOAD_SETUP.md) for the full design notes, including why `yt-dlp-wrap` is deliberately not used, how playlist order and unavailable-video handling work, and a couple of related library-scanning fixes.
 
 ### Run in development
 
@@ -200,4 +232,4 @@ Tracks added through the YouTube downloader are written directly into your selec
 - Muze is currently designed as a local desktop app, not a streaming client. The YouTube download feature is the one exception that needs an internet connection; everything else works fully offline.
 - The app is dark-themed.
 - Windows packaging is configured through `electron-builder`.
-- If screenshots are added, place them under `docs/images/` and replace the placeholder paths above with the final image filenames.
+- If screenshots are added, place them under `docs/images/` (such as `graph-explorer.png`, `six-degrees.png`, `genre-galaxy.png`, `enrichment-dashboard.png`, and `track-intelligence.png`) and ensure the filenames match the placeholders above.

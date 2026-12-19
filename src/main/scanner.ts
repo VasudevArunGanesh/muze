@@ -302,6 +302,7 @@ async function parseSongMetadata(filePath: string, artistId: string, albumId: st
   let musicBrainzRecordingId: string | undefined
   let musicBrainzReleaseId: string | undefined
   let musicBrainzArtistId: string | undefined
+  let genres: string[] | undefined
 
   try {
     const meta = await parseFile(filePath, { duration: true, skipCovers: true })
@@ -313,6 +314,14 @@ async function parseSongMetadata(filePath: string, artistId: string, albumId: st
     // music-metadata normalizes MusicBrainz's release tag as `albumid`.
     musicBrainzReleaseId = common.musicbrainz_albumid
     musicBrainzArtistId = common.musicbrainz_artistid?.[0]
+    if (Array.isArray(common.genre) && common.genre.length > 0) {
+      const parsed: string[] = (common.genre as unknown[])
+        .filter((g): g is string => typeof g === 'string')
+        .flatMap(g => g.split(/[,;/]/))
+        .map(g => g.trim())
+        .filter(g => g.length >= 2 && g.length <= 48)
+      if (parsed.length > 0) genres = Array.from(new Set(parsed))
+    }
     if (fmt.duration) duration = Math.round(fmt.duration)
     if (fmt.bitrate) bitrate = Math.round(fmt.bitrate / 1000)
     if (fmt.sampleRate) sampleRate = fmt.sampleRate
@@ -338,7 +347,7 @@ async function parseSongMetadata(filePath: string, artistId: string, albumId: st
     if (discMatch) discNumber = parseInt(discMatch[1])
   }
 
-  return { id, filePath, mediaUrl, fileName, title, discNumber, trackNumber, duration, format, bitrate, sampleRate, channels, artistId, albumId, playCount: 0, musicBrainzRecordingId, musicBrainzReleaseId, musicBrainzArtistId }
+  return { id, filePath, mediaUrl, fileName, title, discNumber, trackNumber, duration, format, bitrate, sampleRate, channels, artistId, albumId, playCount: 0, musicBrainzRecordingId, musicBrainzReleaseId, musicBrainzArtistId, genres }
 }
 
 async function scanAlbum(folderPath: string, artistId: string, artistName: string): Promise<Album | null> {

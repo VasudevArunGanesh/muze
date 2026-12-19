@@ -177,7 +177,9 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
       {isFullscreen && overlay === "lyrics" && (
         <FullscreenLyricsOverlay hideUnavailable={controlsHidden} />
       )}
-      {isFullscreen && overlay === "spectrum" && <AudioSpectrum />}
+      {isFullscreen && overlay === "spectrum" && (
+        <AudioSpectrum hideControls={controlsHidden} coverSrc={coverSrc ?? undefined} />
+      )}
 
       <div
         style={
@@ -189,18 +191,20 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
             height: isFullscreen ? 52 : 36,
             zIndex: 6,
             WebkitAppRegion: variant === "mini" ? "drag" : "no-drag",
-            ...controlsVisibilityStyle,
+            opacity: controlsVisibilityStyle.opacity,
+            transition: controlsVisibilityStyle.transition,
+            pointerEvents: "none",
           } as React.CSSProperties & { WebkitAppRegion?: string }
         }
       >
         {isFullscreen && (
-          <OverlaySwitcher overlay={overlay} onChange={setOverlay} />
+          <OverlaySwitcher overlay={overlay} onChange={setOverlay} interactive={!controlsHidden} />
         )}
         {onExpand && (
           <WindowAction
             title="Maximize to main window"
             onClick={onExpand}
-            style={{ right: 10, top: 8 }}
+            style={{ right: 10, top: 8, pointerEvents: controlsHidden ? "none" : "auto" }}
           >
             <path d="M5 5h14v14H5z" />
           </WindowAction>
@@ -209,7 +213,7 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
           <WindowAction
             title="Exit fullscreen"
             onClick={onExit}
-            style={{ right: 18, top: 14 }}
+            style={{ right: 18, top: 14, pointerEvents: controlsHidden ? "none" : "auto" }}
           >
             <path d="M8 8h8v8H8z" />
             <path d="M3 10V3h7" />
@@ -456,9 +460,11 @@ export function RainPlayerSurface({ variant, onExit, onExpand }: Props) {
 function OverlaySwitcher({
   overlay,
   onChange,
+  interactive = true,
 }: {
   overlay: FullscreenOverlay;
   onChange: (overlay: FullscreenOverlay) => void;
+  interactive?: boolean;
 }) {
   const options: { value: FullscreenOverlay; label: string; title: string }[] = [
     { value: "rain", label: "Rain", title: "Rain overlay" },
@@ -480,6 +486,7 @@ function OverlaySwitcher({
           background: "rgba(0,0,0,0.28)",
           border: "1px solid rgba(255,255,255,0.12)",
           backdropFilter: "blur(12px)",
+          pointerEvents: interactive ? "auto" : "none",
           WebkitAppRegion: "no-drag",
         } as React.CSSProperties & { WebkitAppRegion?: string }
       }

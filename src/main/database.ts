@@ -207,6 +207,18 @@ async function ingestSong(song: Song, artistName: string, albumName: string): Pr
   upsertEdge(recordingId, 'performed_by', artistId)
   upsertEdge(recordingId, 'appears_on', releaseId)
 
+  // Index embedded local ID3/Vorbis/MP4 genres immediately so tracks without
+  // MusicBrainz matches still connect into genre clusters & Sonic Walk
+  if (song.genres && song.genres.length > 0) {
+    for (const g of song.genres) {
+      const slug = g.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+      if (!slug) continue
+      const genreId = localId('genre', slug)
+      upsertEntity(genreId, 'genre', g, 'muze', null)
+      upsertEdge(recordingId, 'has_genre', genreId, 'muze', 0.9)
+    }
+  }
+
   // Extract and link any featured artists from song title (e.g. "(feat. Tim Henson)")
   const featMatch = song.title.match(/(?:[\(\[]|\s-?\s*)(?:feat\.?|ft\.?|featuring)\s+([^\)\]]+)[\)\]]?/i)
   if (featMatch && featMatch[1]) {
@@ -868,6 +880,15 @@ export function materializeGraphRelationships(customDb?: Database.Database): voi
         JOIN edges f ON p.source_id = f.source_id AND f.relation = 'featured_artist'
         WHERE p.relation = 'performed_by' AND p.target_id != f.target_id
       `).run()
+
+      // 6. Link primary artists directly to their releases ('released') for hierarchical expansion
+      sqlite.prepare(`
+        INSERT OR IGNORE INTO edges (source_id, relation, target_id, provider, confidence, created_at, updated_at)
+        SELECT DISTINCT p.target_id, 'released', a.target_id, 'muze-derived', 1.0, datetime('now'), datetime('now')
+        FROM edges p
+        JOIN edges a ON p.source_id = a.source_id AND a.relation = 'appears_on'
+        WHERE p.relation = 'performed_by'
+      `).run()
     })()
   } catch (err) {
     console.warn('[KnowledgeGraph] Relationship derivation deferred:', err)
@@ -974,7 +995,10 @@ export function getGraphNeighborhood(entityId: string, depth: number = 1): { nod
       LEFT JOIN edges e_perf ON e_perf.source_id = e.id AND e_perf.relation = 'performed_by'
       LEFT JOIN entities art ON art.id = e_perf.target_id AND art.type = 'artist'
       WHERE e.id IN (${neighborInSql})
-      GROUP BY e.type, LOWER(e.name)
+      GROUP BY CASE
+        WHEN e.type IN ('artist', 'genre', 'tag') THEN e.type || ':' || LOWER(e.name)
+        ELSE e.id
+      END
       LIMIT ?
     `).all(...neighborList, MAX_NODES) as Array<GraphNode & { all_ids: string }>
 
@@ -1201,6 +1225,44 @@ function resolveEntityAliasIds(sqlite: Database.Database, entityId: string): {
   return { entity, aliasIds: Array.from(ids) }
 }
 
+function interleaveTrackRows(
+  rows: Array<{ songId: string | null; bucket: string }>,
+  limit: number,
+  seedSet?: Set<string>,
+): string[] {
+  const result: string[] = []
+  const seen = new Set<string>(seedSet)
+  const buckets = new Map<string, string[]>()
+
+  for (const r of rows) {
+    if (!r.songId || seen.has(r.songId)) continue
+    seen.add(r.songId)
+    const key = r.bucket || 'unknown'
+    let list = buckets.get(key)
+    if (!list) {
+      list = []
+      buckets.set(key, list)
+    }
+    list.push(r.songId)
+  }
+
+  const queue = Array.from(buckets.values())
+  let idx = 0
+  while (result.length < limit && queue.length > 0) {
+    let addedInPass = false
+    for (let i = 0; i < queue.length && result.length < limit; i++) {
+      if (idx < queue[i].length) {
+        result.push(queue[i][idx])
+        addedInPass = true
+      }
+    }
+    if (!addedInPass) break
+    idx++
+  }
+
+  return result
+}
+
 /** Resolves all local playable library_song_id values connected to a graph node. */
 export function getEntityPlayableTracks(entityId: string, limit = 100): EntityPlayableTracks {
   const sqlite = database()
@@ -1231,7 +1293,7 @@ export function getEntityPlayableTracks(entityId: string, limit = 100): EntityPl
   }
 
   if (entity.type === 'recording') {
-    // Seed recording first, then neighbor recordings (shares_genre, same release)
+    // Seed recording first, then neighbor recordings interleaved across artists & albums
     const direct = sqlite.prepare(`
       SELECT f.library_song_id AS songId
       FROM files f
@@ -1242,38 +1304,56 @@ export function getEntityPlayableTracks(entityId: string, limit = 100): EntityPl
     pushIds(direct)
 
     const connected = sqlite.prepare(`
-      SELECT DISTINCT f.library_song_id AS songId, COALESCE(r.rating, 0) AS rating
+      SELECT DISTINCT f.library_song_id AS songId,
+        COALESCE(LOWER(art.name), '') || '|' || COALESCE(LOWER(rel.name), '') AS bucket,
+        COALESCE(r.rating, 0) AS rating
       FROM edges e
       JOIN files f ON (f.recording_entity_id = e.target_id OR f.recording_entity_id = e.source_id)
+      LEFT JOIN edges pe ON pe.source_id = f.recording_entity_id AND pe.relation = 'performed_by'
+      LEFT JOIN entities art ON art.id = pe.target_id AND art.type = 'artist'
+      LEFT JOIN edges ae ON ae.source_id = f.recording_entity_id AND ae.relation = 'appears_on'
+      LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
       LEFT JOIN ratings r ON r.entity_id = f.id
       WHERE f.library_song_id IS NOT NULL
         AND e.relation IN ('shares_genre')
         AND (e.source_id IN (${inSql}) OR e.target_id IN (${inSql}))
       ORDER BY rating DESC, f.updated_at DESC
       LIMIT ?
-    `).all(...aliasIds, ...aliasIds, limit) as Array<{ songId: string | null }>
-    pushIds(connected)
+    `).all(...aliasIds, ...aliasIds, limit * 2) as Array<{ songId: string | null; bucket: string }>
+    const interleaved = interleaveTrackRows(connected, limit - orderedSongIds.length, seen)
+    orderedSongIds.push(...interleaved)
 
     return { entityId: entity.id, entityName: entity.name, entityType: entity.type, songIds: orderedSongIds }
   }
 
-  // For artist, genre, tag, release, work, release_group, or any connected node:
-  // Prioritize direct recording links, ranked by relation relevance and user rating.
-  if (entity.type === 'release_group') {
+  // Releases & release groups preserve album/path track order
+  if (entity.type === 'release') {
     const rows = sqlite.prepare(`
-      SELECT DISTINCT f.library_song_id AS songId, COALESCE(rt.rating, 0) AS rating
+      SELECT DISTINCT f.library_song_id AS songId
+      FROM edges e
+      JOIN files f ON f.recording_entity_id = e.source_id
+      WHERE e.relation = 'appears_on' AND e.target_id IN (${inSql}) AND f.library_song_id IS NOT NULL
+      ORDER BY f.current_path ASC
+      LIMIT ?
+    `).all(...aliasIds, limit) as Array<{ songId: string | null }>
+    pushIds(rows)
+  } else if (entity.type === 'release_group') {
+    const rows = sqlite.prepare(`
+      SELECT DISTINCT f.library_song_id AS songId
       FROM edges part
       JOIN edges app ON app.target_id = part.source_id AND app.relation = 'appears_on'
       JOIN files f ON f.recording_entity_id = app.source_id
-      LEFT JOIN ratings rt ON rt.entity_id = f.id
       WHERE part.relation = 'part_of' AND part.target_id IN (${inSql}) AND f.library_song_id IS NOT NULL
-      ORDER BY rating DESC, f.current_path ASC
+      ORDER BY f.current_path ASC
       LIMIT ?
     `).all(...aliasIds, limit) as Array<{ songId: string | null }>
     pushIds(rows)
   } else {
+    // Artist, Genre, Tag, Work: gather tracks with artist/album bucket and interleave
+    // so multi-artist or multi-album neighborhoods play with variety rather than long blocks.
     const directRows = sqlite.prepare(`
       SELECT DISTINCT f.library_song_id AS songId,
+        COALESCE(LOWER(art.name), '') || '|' || COALESCE(LOWER(rel.name), '') AS bucket,
         CASE e.relation
           WHEN 'performed_by' THEN 1
           WHEN 'featured_artist' THEN 2
@@ -1286,31 +1366,42 @@ export function getEntityPlayableTracks(entityId: string, limit = 100): EntityPl
       FROM edges e
       JOIN entities rec ON rec.type = 'recording' AND (rec.id = e.source_id OR rec.id = e.target_id)
       JOIN files f ON f.recording_entity_id = rec.id
+      LEFT JOIN edges pe ON pe.source_id = rec.id AND pe.relation = 'performed_by'
+      LEFT JOIN entities art ON art.id = pe.target_id AND art.type = 'artist'
+      LEFT JOIN edges ae ON ae.source_id = rec.id AND ae.relation = 'appears_on'
+      LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
       LEFT JOIN ratings rt ON rt.entity_id = f.id
       WHERE f.library_song_id IS NOT NULL
         AND (e.source_id IN (${inSql}) OR e.target_id IN (${inSql}))
       ORDER BY rel_rank ASC, rating DESC, rec.name ASC
       LIMIT ?
-    `).all(...aliasIds, ...aliasIds, limit) as Array<{ songId: string | null }>
-    pushIds(directRows)
+    `).all(...aliasIds, ...aliasIds, limit * 2) as Array<{ songId: string | null; bucket: string }>
+
+    const combinedRows = [...directRows]
 
     // For genre/tag nodes, also include tracks performed by artists tagged with this genre/tag
-    if (orderedSongIds.length < limit && (entity.type === 'genre' || entity.type === 'tag')) {
+    if (entity.type === 'genre' || entity.type === 'tag') {
       const viaArtistRows = sqlite.prepare(`
-        SELECT DISTINCT f.library_song_id AS songId, COALESCE(rt.rating, 0) AS rating
+        SELECT DISTINCT f.library_song_id AS songId,
+          LOWER(art.name) || '|' || COALESCE(LOWER(rel.name), '') AS bucket,
+          COALESCE(rt.rating, 0) AS rating
         FROM edges eg
         JOIN entities art ON art.id = eg.source_id AND art.type = 'artist'
         JOIN edges ep ON ep.target_id = art.id AND ep.relation IN ('performed_by', 'featured_artist')
         JOIN files f ON f.recording_entity_id = ep.source_id
+        LEFT JOIN edges ae ON ae.source_id = ep.source_id AND ae.relation = 'appears_on'
+        LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
         LEFT JOIN ratings rt ON rt.entity_id = f.id
         WHERE f.library_song_id IS NOT NULL
           AND eg.relation IN ('has_genre', 'has_tag')
           AND eg.target_id IN (${inSql})
         ORDER BY rating DESC
         LIMIT ?
-      `).all(...aliasIds, limit) as Array<{ songId: string | null }>
-      pushIds(viaArtistRows)
+      `).all(...aliasIds, limit * 2) as Array<{ songId: string | null; bucket: string }>
+      combinedRows.push(...viaArtistRows)
     }
+
+    orderedSongIds.push(...interleaveTrackRows(combinedRows, limit, seen))
   }
 
   return {
@@ -1324,14 +1415,15 @@ export function getEntityPlayableTracks(entityId: string, limit = 100): EntityPl
 /**
  * Picks the next track for Sonic Walk by walking the local knowledge graph
  * (collaborations, shared genres, shared tags, works, and 2-hop genre bridges),
- * biased toward personal ratings and fresh / unplayed songs.
+ * with strong artist/album cooldowns to prevent 2-artist ping-pong and a
+ * serendipity/pacing bridge so secluded tracks never stall the walk.
  */
 export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = []): SonicWalkStep | null {
   const sqlite = database()
   const seedFile = sqlite.prepare(`
-    SELECT id AS fileId, recording_entity_id AS recordingId
+    SELECT id AS fileId, recording_entity_id AS recordingId, duration_seconds AS durationSeconds
     FROM files WHERE library_song_id = ?
-  `).get(seedSongId) as { fileId: string; recordingId: string | null } | undefined
+  `).get(seedSongId) as { fileId: string; recordingId: string | null; durationSeconds: number | null } | undefined
 
   if (!seedFile?.recordingId) return null
 
@@ -1347,38 +1439,76 @@ export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = 
   `).all(seedRecId) as Array<{ normName: string; id: string; name: string }>
   const seedArtistNorms = new Set(seedArtists.map(a => a.normName))
 
+  // Inspect ordered history tail to compute artist & album cooldowns (prevents A <-> B ping-pong)
+  const orderedHistory = [...excludeSongIds.filter(id => id !== seedSongId), seedSongId]
+  const recentWindow = orderedHistory.slice(-7).reverse() // index 0 = current seed, 1 = prev, ...
+  const metaLookupStmt = sqlite.prepare(`
+    SELECT
+      (SELECT LOWER(a.name) FROM edges ep JOIN entities a ON a.id = ep.target_id AND a.type = 'artist'
+       WHERE ep.source_id = f.recording_entity_id AND ep.relation = 'performed_by' LIMIT 1) AS artistNorm,
+      (SELECT LOWER(r.name) FROM edges ea JOIN entities r ON r.id = ea.target_id AND r.type = 'release'
+       WHERE ea.source_id = f.recording_entity_id AND ea.relation = 'appears_on' LIMIT 1) AS releaseNorm
+    FROM files f WHERE f.library_song_id = ?
+  `)
+
+  const artistCooldown = new Map<string, number>()
+  const releaseCooldown = new Map<string, number>()
+  recentWindow.forEach((sid, age) => {
+    const row = metaLookupStmt.get(sid) as { artistNorm: string | null; releaseNorm: string | null } | undefined
+    if (row?.artistNorm) {
+      const mult = age === 0 ? 0.12 : age <= 2 ? 0.16 : age <= 4 ? 0.35 : 0.65
+      const prev = artistCooldown.get(row.artistNorm)
+      if (prev === undefined || mult < prev) artistCooldown.set(row.artistNorm, mult)
+    }
+    if (row?.releaseNorm && age <= 4 && row.releaseNorm !== 'singles & loose tracks') {
+      const mult = age <= 1 ? 0.25 : 0.45
+      const prev = releaseCooldown.get(row.releaseNorm)
+      if (prev === undefined || mult < prev) releaseCooldown.set(row.releaseNorm, mult)
+    }
+  })
+
   interface CandidateScore {
     songId: string
     fileId: string
     score: number
     reason: string
     artistNorm: string | null
+    releaseNorm: string | null
   }
   const candidates = new Map<string, CandidateScore>()
 
-  const addCandidate = (songId: string | null, fileId: string, baseWeight: number, reason: string, artistNorm: string | null) => {
+  const addCandidate = (
+    songId: string | null,
+    fileId: string,
+    baseWeight: number,
+    reason: string,
+    artistNorm: string | null,
+    releaseNorm: string | null,
+  ) => {
     if (!songId || excluded.has(songId)) return
     const prev = candidates.get(songId)
     if (!prev) {
-      candidates.set(songId, { songId, fileId, score: baseWeight, reason, artistNorm })
+      candidates.set(songId, { songId, fileId, score: baseWeight, reason, artistNorm, releaseNorm })
     } else {
-      // Accumulate evidence when multiple graph paths converge on a track
-      const combined = prev.score + baseWeight * 0.45
+      // Gentle capped boost when multiple signals confirm a track
+      const combined = Math.max(prev.score, baseWeight) + Math.min(prev.score, baseWeight) * 0.22
       candidates.set(songId, {
         songId,
         fileId,
         score: combined,
         reason: baseWeight > prev.score ? reason : prev.reason,
         artistNorm: prev.artistNorm ?? artistNorm,
+        releaseNorm: prev.releaseNorm ?? releaseNorm,
       })
     }
   }
 
-  // 1. Direct collaboration / featured artist bridge (highest musical intrigue)
+  // 1. Direct collaboration / featured artist bridge (high novelty & musical relevance)
   const collabRows = sqlite.prepare(`
     SELECT DISTINCT f.library_song_id AS songId, f.id AS fileId,
       COALESCE(guest.name, seed_art.name) AS bridgeName,
-      LOWER(main_art.name) AS artistNorm
+      LOWER(main_art.name) AS artistNorm,
+      LOWER(rel.name) AS releaseNorm
     FROM edges seed_e
     JOIN entities seed_art ON seed_art.id = seed_e.target_id AND seed_art.type = 'artist'
     JOIN entities same_art ON same_art.type = 'artist' AND LOWER(same_art.name) = LOWER(seed_art.name)
@@ -1388,28 +1518,32 @@ export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = 
     JOIN files f ON f.recording_entity_id = target_e.source_id
     LEFT JOIN edges main_pe ON main_pe.source_id = target_e.source_id AND main_pe.relation = 'performed_by'
     LEFT JOIN entities main_art ON main_art.id = main_pe.target_id
+    LEFT JOIN edges ae ON ae.source_id = target_e.source_id AND ae.relation = 'appears_on'
+    LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
     WHERE seed_e.source_id = ? AND seed_e.relation IN ('performed_by', 'featured_artist')
       AND target_e.source_id != ? AND f.library_song_id IS NOT NULL
-    LIMIT 60
-  `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; bridgeName: string; artistNorm: string | null }>
+    LIMIT 80
+  `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; bridgeName: string; artistNorm: string | null; releaseNorm: string | null }>
 
   for (const r of collabRows) {
     const isSameArtist = r.artistNorm && seedArtistNorms.has(r.artistNorm)
     addCandidate(
       r.songId,
       r.fileId,
-      isSameArtist ? 0.55 : 1.05,
+      isSameArtist ? 0.45 : 0.95,
       isSameArtist ? `more from ${r.bridgeName}` : `collab via ${r.bridgeName}`,
       r.artistNorm,
+      r.releaseNorm,
     )
   }
 
-  // 2. Shared genres (cross-artist preferred for discovery)
+  // 2. Shared genres (broad limit ordered with variety so a single artist doesn't dominate the slice)
   const genreRows = sqlite.prepare(`
     SELECT f.library_song_id AS songId, f.id AS fileId,
       COUNT(DISTINCT LOWER(g.name)) AS sharedCount,
       MIN(g.name) AS sampleGenre,
-      LOWER(main_art.name) AS artistNorm
+      LOWER(main_art.name) AS artistNorm,
+      LOWER(rel.name) AS releaseNorm
     FROM edges sg
     JOIN entities g ON g.id = sg.target_id AND g.type = 'genre'
     JOIN entities g_all ON g_all.type = 'genre' AND LOWER(g_all.name) = LOWER(g.name)
@@ -1417,17 +1551,19 @@ export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = 
     JOIN files f ON f.recording_entity_id = tg.source_id
     LEFT JOIN edges main_pe ON main_pe.source_id = tg.source_id AND main_pe.relation = 'performed_by'
     LEFT JOIN entities main_art ON main_art.id = main_pe.target_id
+    LEFT JOIN edges ae ON ae.source_id = tg.source_id AND ae.relation = 'appears_on'
+    LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
     WHERE sg.source_id = ? AND sg.relation = 'has_genre'
       AND tg.source_id != ? AND f.library_song_id IS NOT NULL
     GROUP BY f.library_song_id
-    ORDER BY sharedCount DESC
-    LIMIT 80
-  `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; sharedCount: number; sampleGenre: string; artistNorm: string | null }>
+    ORDER BY RANDOM()
+    LIMIT 180
+  `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; sharedCount: number; sampleGenre: string; artistNorm: string | null; releaseNorm: string | null }>
 
   for (const r of genreRows) {
     const isSameArtist = r.artistNorm && seedArtistNorms.has(r.artistNorm)
-    const weight = (isSameArtist ? 0.35 : 0.7) + Math.min(0.45, r.sharedCount * 0.14)
-    addCandidate(r.songId, r.fileId, weight, `shared genre · ${r.sampleGenre}`, r.artistNorm)
+    const weight = (isSameArtist ? 0.28 : 0.65) + Math.min(0.28, r.sharedCount * 0.08)
+    addCandidate(r.songId, r.fileId, weight, `shared genre · ${r.sampleGenre}`, r.artistNorm, r.releaseNorm)
   }
 
   // 3. Shared tags
@@ -1435,7 +1571,8 @@ export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = 
     SELECT f.library_song_id AS songId, f.id AS fileId,
       COUNT(DISTINCT LOWER(t.name)) AS sharedCount,
       MIN(t.name) AS sampleTag,
-      LOWER(main_art.name) AS artistNorm
+      LOWER(main_art.name) AS artistNorm,
+      LOWER(rel.name) AS releaseNorm
     FROM edges st
     JOIN entities t ON t.id = st.target_id AND t.type = 'tag'
     JOIN entities t_all ON t_all.type = 'tag' AND LOWER(t_all.name) = LOWER(t.name)
@@ -1443,25 +1580,28 @@ export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = 
     JOIN files f ON f.recording_entity_id = tt.source_id
     LEFT JOIN edges main_pe ON main_pe.source_id = tt.source_id AND main_pe.relation = 'performed_by'
     LEFT JOIN entities main_art ON main_art.id = main_pe.target_id
+    LEFT JOIN edges ae ON ae.source_id = tt.source_id AND ae.relation = 'appears_on'
+    LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
     WHERE st.source_id = ? AND st.relation = 'has_tag'
       AND tt.source_id != ? AND f.library_song_id IS NOT NULL
     GROUP BY f.library_song_id
-    ORDER BY sharedCount DESC
-    LIMIT 60
-  `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; sharedCount: number; sampleTag: string; artistNorm: string | null }>
+    ORDER BY RANDOM()
+    LIMIT 120
+  `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; sharedCount: number; sampleTag: string; artistNorm: string | null; releaseNorm: string | null }>
 
   for (const r of tagRows) {
     const isSameArtist = r.artistNorm && seedArtistNorms.has(r.artistNorm)
-    const weight = (isSameArtist ? 0.3 : 0.62) + Math.min(0.4, r.sharedCount * 0.12)
-    addCandidate(r.songId, r.fileId, weight, `shared tag · ${r.sampleTag}`, r.artistNorm)
+    const weight = (isSameArtist ? 0.25 : 0.6) + Math.min(0.25, r.sharedCount * 0.08)
+    addCandidate(r.songId, r.fileId, weight, `shared tag · ${r.sampleTag}`, r.artistNorm, r.releaseNorm)
   }
 
-  // 4. Artist shares_genre 2-hop bridge (great fallback when recording itself has sparse genre tags)
-  if (candidates.size < 15 && seedArtists.length > 0) {
+  // 4. Artist shares_genre 2-hop bridge (finds peer artists across the genre web)
+  if (seedArtists.length > 0) {
     const artistBridgeRows = sqlite.prepare(`
       SELECT DISTINCT f.library_song_id AS songId, f.id AS fileId,
         other_art.name AS otherArtistName,
         LOWER(other_art.name) AS artistNorm,
+        LOWER(rel.name) AS releaseNorm,
         bridge.confidence AS bridgeConf
       FROM edges seed_pe
       JOIN entities sa ON sa.id = seed_pe.target_id AND sa.type = 'artist'
@@ -1470,38 +1610,74 @@ export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = 
       JOIN entities other_art ON other_art.id = CASE WHEN bridge.source_id = sa_alias.id THEN bridge.target_id ELSE bridge.source_id END
       JOIN edges other_pe ON other_pe.target_id = other_art.id AND other_pe.relation = 'performed_by'
       JOIN files f ON f.recording_entity_id = other_pe.source_id
+      LEFT JOIN edges ae ON ae.source_id = other_pe.source_id AND ae.relation = 'appears_on'
+      LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
       WHERE seed_pe.source_id = ? AND seed_pe.relation IN ('performed_by', 'featured_artist')
         AND f.library_song_id IS NOT NULL
-      ORDER BY bridge.confidence DESC
-      LIMIT 60
-    `).all(seedRecId) as Array<{ songId: string; fileId: string; otherArtistName: string; artistNorm: string | null; bridgeConf: number }>
+      ORDER BY RANDOM()
+      LIMIT 120
+    `).all(seedRecId) as Array<{ songId: string; fileId: string; otherArtistName: string; artistNorm: string | null; releaseNorm: string | null; bridgeConf: number }>
 
     for (const r of artistBridgeRows) {
-      addCandidate(r.songId, r.fileId, 0.5 + (r.bridgeConf || 0.2) * 0.4, `sonic neighbor · ${r.otherArtistName}`, r.artistNorm)
+      addCandidate(r.songId, r.fileId, 0.48 + (r.bridgeConf || 0.2) * 0.28, `sonic neighbor · ${r.otherArtistName}`, r.artistNorm, r.releaseNorm)
     }
   }
 
   // 5. Same release fallback
   if (candidates.size < 5) {
     const releaseRows = sqlite.prepare(`
-      SELECT DISTINCT f.library_song_id AS songId, f.id AS fileId, rel.name AS releaseName
+      SELECT DISTINCT f.library_song_id AS songId, f.id AS fileId, rel.name AS releaseName,
+        LOWER(main_art.name) AS artistNorm, LOWER(rel.name) AS releaseNorm
       FROM edges sr
       JOIN entities rel ON rel.id = sr.target_id AND rel.type = 'release'
       JOIN edges tr ON tr.target_id = rel.id AND tr.relation = 'appears_on'
       JOIN files f ON f.recording_entity_id = tr.source_id
+      LEFT JOIN edges main_pe ON main_pe.source_id = tr.source_id AND main_pe.relation = 'performed_by'
+      LEFT JOIN entities main_art ON main_art.id = main_pe.target_id
       WHERE sr.source_id = ? AND sr.relation = 'appears_on'
         AND tr.source_id != ? AND f.library_song_id IS NOT NULL
       LIMIT 25
-    `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; releaseName: string }>
+    `).all(seedRecId, seedRecId) as Array<{ songId: string; fileId: string; releaseName: string; artistNorm: string | null; releaseNorm: string | null }>
 
     for (const r of releaseRows) {
-      addCandidate(r.songId, r.fileId, 0.45, `same release · ${r.releaseName}`, null)
+      addCandidate(r.songId, r.fileId, 0.4, `same release · ${r.releaseName}`, r.artistNorm, r.releaseNorm)
+    }
+  }
+
+  // 6. Serendipity / Pacing Escape Bridge for secluded tracks (0 graph edges) or 2-artist islands
+  const hasFreshGraphArtist = Array.from(candidates.values()).some(
+    c => !c.artistNorm || !artistCooldown.has(c.artistNorm),
+  )
+  if (!hasFreshGraphArtist || candidates.size < 3) {
+    const seedDur = seedFile.durationSeconds ?? 210
+    const bridgeRows = sqlite.prepare(`
+      SELECT f.library_song_id AS songId, f.id AS fileId,
+        COALESCE(art.name, 'Library') AS artistName,
+        LOWER(art.name) AS artistNorm,
+        LOWER(rel.name) AS releaseNorm,
+        ABS(COALESCE(f.duration_seconds, ?) - ?) AS durDiff
+      FROM files f
+      LEFT JOIN edges pe ON pe.source_id = f.recording_entity_id AND pe.relation = 'performed_by'
+      LEFT JOIN entities art ON art.id = pe.target_id AND art.type = 'artist'
+      LEFT JOIN edges ae ON ae.source_id = f.recording_entity_id AND ae.relation = 'appears_on'
+      LEFT JOIN entities rel ON rel.id = ae.target_id AND rel.type = 'release'
+      WHERE f.library_song_id IS NOT NULL
+      ORDER BY durDiff ASC, RANDOM()
+      LIMIT 60
+    `).all(seedDur, seedDur) as Array<{ songId: string; fileId: string; artistName: string; artistNorm: string | null; releaseNorm: string | null; durDiff: number }>
+
+    for (const r of bridgeRows) {
+      if (excluded.has(r.songId)) continue
+      if (r.artistNorm && artistCooldown.has(r.artistNorm)) continue
+      const durWeight = r.durDiff <= 35 ? 0.36 : 0.24
+      const reason = r.durDiff <= 35 ? `pacing bridge · ${r.artistName}` : `serendipity · ${r.artistName}`
+      addCandidate(r.songId, r.fileId, durWeight, reason, r.artistNorm, r.releaseNorm)
     }
   }
 
   if (candidates.size === 0) return null
 
-  // Apply rating boosts & recent-play recency penalties
+  // Apply rating boosts, play recency penalties, and artist/album cooldown multipliers
   const recentCutoff4h = new Date(Date.now() - 4 * 3600_000).toISOString()
   const recentCutoff24h = new Date(Date.now() - 24 * 3600_000).toISOString()
   const ratingStmt = sqlite.prepare('SELECT rating FROM ratings WHERE entity_id IN (?, ?)')
@@ -1512,19 +1688,48 @@ export function getSonicWalkNext(seedSongId: string, excludeSongIds: string[] = 
     let score = c.score
     const ratingRow = ratingStmt.get(c.fileId, c.songId) as { rating: number } | undefined
     if (ratingRow) {
-      if (ratingRow.rating >= 4) score += 0.35
-      else if (ratingRow.rating <= 2) score -= 0.5
+      if (ratingRow.rating >= 4) score += 0.3
+      else if (ratingRow.rating <= 2) score *= 0.35
     }
     const playRow = lastPlayStmt.get(c.fileId, c.songId) as { lastPlayed: string | null } | undefined
     if (playRow?.lastPlayed) {
-      if (playRow.lastPlayed >= recentCutoff4h) score -= 0.75
-      else if (playRow.lastPlayed >= recentCutoff24h) score -= 0.3
+      if (playRow.lastPlayed >= recentCutoff4h) score *= 0.25
+      else if (playRow.lastPlayed >= recentCutoff24h) score *= 0.65
     }
-    scored.push({ ...c, score: Math.max(0.05, score) })
+    if (c.artistNorm) {
+      const aMult = artistCooldown.get(c.artistNorm)
+      if (aMult !== undefined) score *= aMult
+    }
+    if (c.releaseNorm) {
+      const rMult = releaseCooldown.get(c.releaseNorm)
+      if (rMult !== undefined) score *= rMult
+    }
+    scored.push({ ...c, score: Math.max(0.01, score) })
   }
 
   scored.sort((a, b) => b.score - a.score)
-  const pool = scored.slice(0, 6)
+
+  // Diversify the sampling pool: take at most 1 top track per distinct artist (up to 8 artists)
+  // so weighted sampling selects across distinct artists instead of overloading 1 artist!
+  const pool: CandidateScore[] = []
+  const seenArtists = new Set<string>()
+  for (const item of scored) {
+    const artistKey = item.artistNorm ?? item.songId
+    if (!seenArtists.has(artistKey)) {
+      seenArtists.add(artistKey)
+      pool.push(item)
+      if (pool.length >= 8) break
+    }
+  }
+  if (pool.length < 4) {
+    for (const item of scored) {
+      if (!pool.some(p => p.songId === item.songId)) {
+        pool.push(item)
+        if (pool.length >= 6) break
+      }
+    }
+  }
+
   const totalWeight = pool.reduce((sum, item) => sum + item.score, 0)
   let r = Math.random() * totalWeight
   for (const item of pool) {
@@ -1618,6 +1823,7 @@ export function findGraphPath(sourceId: string, targetId: string): GraphPathResu
       case 'performed_by':
       case 'featured_artist':
       case 'collaborated_with':
+      case 'released':
       case 'appears_on':
       case 'recording_of':
       case 'part_of':

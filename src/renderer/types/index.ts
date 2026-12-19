@@ -20,6 +20,7 @@ export interface Song {
   musicBrainzRecordingId?: string
   musicBrainzReleaseId?: string
   musicBrainzArtistId?: string
+  genres?: string[]
 }
 
 export interface TrackIntelligence {

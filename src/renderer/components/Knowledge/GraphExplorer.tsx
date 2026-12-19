@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react'
 import ForceGraph2D from 'react-force-graph-2d'
-import { forceCollide, forceManyBody } from 'd3-force'
+import { forceCollide, forceManyBody, forceX, forceY } from 'd3-force'
 import type { GraphNode, GraphEdge, GraphData, GraphPathResult } from '../../types'
 import { GraphFilters, ENTITY_COLORS, ENTITY_TYPES } from './GraphFilters'
 import { GraphSidebar } from './GraphSidebar'
@@ -11,6 +11,8 @@ interface ForceNode extends GraphNode {
   y?: number
   vx?: number
   vy?: number
+  fx?: number
+  fy?: number
 }
 
 interface ForceLink {
@@ -24,11 +26,110 @@ const RELATION_COLORS: Record<string, string> = {
   performed_by: 'rgba(90, 171, 222, 0.55)', // Sky
   featured_artist: 'rgba(235, 120, 180, 0.65)', // Rose/Pink
   collaborated_with: 'rgba(255, 179, 71, 0.65)', // Coral/Amber
+  released: 'rgba(157, 127, 227, 0.55)',    // Violet
   has_genre: 'rgba(78, 201, 176, 0.65)',    // Teal
   shares_genre: 'rgba(200, 169, 110, 0.35)', // Gold
   appears_on: 'rgba(157, 127, 227, 0.55)',  // Violet
   has_tag: 'rgba(136, 136, 136, 0.35)',     // Gray
   recording_of: 'rgba(122, 184, 122, 0.55)' // Sage
+}
+
+const RELATION_PRIORITY: Record<string, number> = {
+  collaborated_with: 1,
+  featured_artist: 1,
+  performed_by: 1,
+  released: 2,
+  appears_on: 2,
+  recording_of: 3,
+  has_genre: 4,
+  has_tag: 5,
+  shares_genre: 8,
+}
+
+/**
+ * Selects up to 25 neighbors for canvas display using hierarchical drill-down priority:
+ * artist -> releases (albums) & performers -> songs -> genres
+ * release -> songs -> performers -> genres
+ * recording -> performers -> release -> genres/tags
+ */
+function selectPrioritizedNeighbors(
+  parentNode: GraphNode,
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+): GraphNode[] {
+  const bestRelRank = new Map<string, number>()
+  for (const e of edges) {
+    const neighborId = e.source === parentNode.id ? e.target : e.source
+    const rank = RELATION_PRIORITY[e.relation] ?? 6
+    const prev = bestRelRank.get(neighborId)
+    if (prev === undefined || rank < prev) bestRelRank.set(neighborId, rank)
+  }
+
+  const others = nodes
+    .filter(n => n.id !== parentNode.id)
+    .sort((a, b) => (bestRelRank.get(a.id) ?? 9) - (bestRelRank.get(b.id) ?? 9))
+
+  const releases = others
+    .filter(n => n.type === 'release')
+    .sort((a, b) => {
+      const aLoose = a.name === 'Singles & Loose Tracks' ? 1 : 0
+      const bLoose = b.name === 'Singles & Loose Tracks' ? 1 : 0
+      return aLoose - bLoose
+    })
+  const artists = others.filter(n => n.type === 'artist')
+  const tracks = others.filter(n => n.type === 'recording' || n.type === 'file')
+  const genres = others.filter(n => n.type === 'genre')
+  const tags = others.filter(n => n.type === 'tag')
+  const misc = others.filter(n => !['release', 'artist', 'recording', 'file', 'genre', 'tag'].includes(n.type))
+
+  let picked: GraphNode[]
+  if (parentNode.type === 'artist') {
+    const hasAlbums = releases.length > 0
+    picked = [
+      ...releases.slice(0, 10),
+      ...artists.slice(0, 8),
+      ...tracks.slice(0, hasAlbums ? 4 : 12),
+      ...genres.slice(0, 4),
+      ...tags.slice(0, 2),
+      ...misc.slice(0, 2),
+    ]
+  } else if (parentNode.type === 'release') {
+    picked = [
+      ...tracks.slice(0, 16),
+      ...artists.slice(0, 6),
+      ...genres.slice(0, 4),
+      ...misc.slice(0, 2),
+    ]
+  } else if (parentNode.type === 'recording') {
+    const directTracks = tracks.filter(t => (bestRelRank.get(t.id) ?? 9) < 8)
+    const genreTracks = tracks.filter(t => (bestRelRank.get(t.id) ?? 9) >= 8)
+    picked = [
+      ...artists.slice(0, 8),
+      ...releases.slice(0, 3),
+      ...genres.slice(0, 6),
+      ...tags.slice(0, 4),
+      ...misc.slice(0, 3),
+      ...directTracks.slice(0, 4),
+      ...genreTracks.slice(0, 4),
+    ]
+  } else if (parentNode.type === 'genre' || parentNode.type === 'tag') {
+    picked = [
+      ...artists.slice(0, 12),
+      ...tracks.slice(0, 10),
+      ...releases.slice(0, 3),
+      ...misc.slice(0, 2),
+    ]
+  } else {
+    picked = [
+      ...artists.slice(0, 8),
+      ...releases.slice(0, 6),
+      ...tracks.slice(0, 8),
+      ...genres.slice(0, 4),
+      ...misc.slice(0, 3),
+    ]
+  }
+
+  return picked.slice(0, 25)
 }
 
 function getCanvasNodeKey(node: GraphNode): string {
@@ -199,7 +300,8 @@ export function GraphExplorer() {
 
     rawNodes.forEach(node => {
       if (visibleTypes.has(node.type) || pathHighlight.nodeIds.has(node.id)) {
-        filteredNodes.push({ ...node })
+        // Keep the existing ForceNode reference so d3-force retains positions & velocities smoothly
+        filteredNodes.push(node)
         allowedNodeIds.add(node.id)
       }
     })
@@ -219,51 +321,55 @@ export function GraphExplorer() {
     return { nodes: filteredNodes, links: filteredLinks }
   }, [rawNodes, rawEdges, visibleTypes, pathHighlight.nodeIds])
 
-  // Configure repulsive and collision force fields
+  // Configure gentle, damped force fields once the ForceGraph2D instance mounts
+  // (never call d3ReheatSimulation at full alpha on every click to avoid erratic jumps)
   useEffect(() => {
-    if (!fgRef.current) return
+    if (loading || !fgRef.current) return
 
-    // 1. Repulsive charge force: strongly pushes nodes away from each other
+    // 1. Soft repulsive charge with bounded distanceMax so clusters don't blast apart
     fgRef.current.d3Force(
       'charge',
       forceManyBody()
         .strength((node: any) => {
-          if (node.type === 'artist') return -520
-          if (node.type === 'genre') return -380
-          if (node.type === 'release') return -300
-          return -220
+          if (node.type === 'artist') return -240
+          if (node.type === 'genre') return -170
+          if (node.type === 'release') return -150
+          return -110
         })
-        .distanceMax(1400)
+        .distanceMax(420)
     )
 
-    // 2. Collision force field: creates an impenetrable protective bubble around each node
+    // 2. Smooth collision bubble around node labels
     fgRef.current.d3Force(
       'collide',
       forceCollide()
         .radius((node: any) => {
           const nameLen = (node.name || '').length
-          if (node.type === 'artist') return Math.max(52, nameLen * 4.4)
-          if (node.type === 'genre') return Math.max(40, nameLen * 3.8)
-          if (node.type === 'release') return Math.max(34, nameLen * 3.2)
-          return Math.max(26, nameLen * 2.6)
+          if (node.type === 'artist') return Math.max(34, Math.min(62, nameLen * 3.0))
+          if (node.type === 'genre' || node.type === 'release') return Math.max(26, Math.min(50, nameLen * 2.5))
+          return Math.max(20, Math.min(40, nameLen * 2.2))
         })
-        .iterations(4)
+        .strength(0.65)
+        .iterations(2)
     )
 
-    // 3. Link distance: wide spacing for shared genres and connections
+    // 3. Gentle centering pull so secluded/unconnected nodes stay neatly in orbit
+    fgRef.current.d3Force('x', forceX(0).strength(0.025))
+    fgRef.current.d3Force('y', forceY(0).strength(0.025))
+
+    // 4. Balanced link distances & soft link strengths
     const linkForce = fgRef.current.d3Force('link')
     if (linkForce) {
-      linkForce.distance((link: any) => {
-        if (link.relation === 'shares_genre') return 180
-        if (link.relation === 'performed_by') return 120
-        if (link.relation === 'has_genre') return 100
-        if (link.relation === 'appears_on') return 90
-        return 80
-      })
+      linkForce
+        .distance((link: any) => {
+          if (link.relation === 'shares_genre') return 145
+          if (link.relation === 'released' || link.relation === 'performed_by' || link.relation === 'featured_artist') return 105
+          if (link.relation === 'has_genre' || link.relation === 'appears_on') return 90
+          return 80
+        })
+        .strength((link: any) => (link.relation === 'shares_genre' ? 0.14 : 0.45))
     }
-
-    fgRef.current.d3ReheatSimulation()
-  }, [graphData.nodes.length])
+  }, [loading])
 
   // Count nodes by type currently in view
   const nodeCounts = useMemo(() => {
@@ -274,9 +380,21 @@ export function GraphExplorer() {
     return counts
   }, [rawNodes])
 
-  // Node Click: Toggle Expand / Contract with Top-25 Canvas Limit & Duplicate Prevention
+  // Node Click: Toggle Expand / Contract with anchor stabilization & hierarchical priority
   const handleNodeClick = useCallback(async (node: ForceNode) => {
     setSelectedNode(node)
+
+    // Temporarily anchor the clicked node so force updates never fling it out of view
+    const anchorX = node.x
+    const anchorY = node.y
+    if (anchorX !== undefined && anchorY !== undefined) {
+      node.fx = anchorX
+      node.fy = anchorY
+      setTimeout(() => {
+        node.fx = undefined
+        node.fy = undefined
+      }, 900)
+    }
 
     // CONTRACT if already expanded
     if (expandedNodeIds.has(node.id)) {
@@ -326,31 +444,10 @@ export function GraphExplorer() {
     // EXPAND if not expanded
     setExpandedNodeIds(prev => new Set(prev).add(node.id))
 
-    // Center camera on clicked node
-    if (fgRef.current && node.x !== undefined && node.y !== undefined) {
-      fgRef.current.centerAt(node.x, node.y, 500)
-    }
-
     try {
       const neighborData = await window.muze.getGraphNeighborhood(node.id, 1)
       if (neighborData && neighborData.nodes.length > 0) {
-        // Exclude the parent node itself
-        const otherNeighbors = neighborData.nodes.filter(n => n.id !== node.id)
-
-        // Select top 25 nodes to prevent performance degradation & canvas clustering
-        const genres = otherNeighbors.filter(n => n.type === 'genre')
-        const releases = otherNeighbors.filter(n => n.type === 'release')
-        const tracks = otherNeighbors.filter(n => n.type === 'recording' || n.type === 'file')
-        const artists = otherNeighbors.filter(n => n.type === 'artist')
-        const others = otherNeighbors.filter(n => !['genre', 'release', 'recording', 'file', 'artist'].includes(n.type))
-
-        const topCanvasNeighbors: GraphNode[] = [
-          ...genres.slice(0, 8),
-          ...releases.slice(0, 6),
-          ...tracks.slice(0, 10),
-          ...artists.slice(0, 8),
-          ...others.slice(0, 2)
-        ].slice(0, 25)
+        const topCanvasNeighbors = selectPrioritizedNeighbors(node, neighborData.nodes, neighborData.edges)
 
         // Remapping map: if an incoming node already exists on canvas by (type, LOWER(name)),
         // we reuse that existing node's ID and connect an edge to it instead of creating a duplicate!
@@ -364,6 +461,10 @@ export function GraphExplorer() {
           next.forEach(existing => {
             canvasByKey.set(getCanvasNodeKey(existing), existing)
           })
+
+          const newNeighbors = topCanvasNeighbors.filter(incoming => !canvasByKey.has(getCanvasNodeKey(incoming)))
+          let ringIdx = 0
+          const ringTotal = Math.max(1, newNeighbors.length)
 
           topCanvasNeighbors.forEach(incoming => {
             const key = getCanvasNodeKey(incoming)
@@ -380,14 +481,17 @@ export function GraphExplorer() {
               }
               parents.add(node.id)
             } else {
-              // New node to be added
+              // Spawn new nodes in an evenly-spaced radial ring around the anchored parent
               idRemap.set(incoming.id, incoming.id)
-              const angle = Math.random() * 2 * Math.PI
-              const dist = 60 + Math.random() * 50
+              const angle = (ringIdx / ringTotal) * 2 * Math.PI
+              const dist = 95
+              ringIdx++
               const newNode: ForceNode = {
                 ...incoming,
-                x: (node.x || 0) + Math.cos(angle) * dist,
-                y: (node.y || 0) + Math.sin(angle) * dist
+                x: (anchorX || 0) + Math.cos(angle) * dist,
+                y: (anchorY || 0) + Math.sin(angle) * dist,
+                vx: 0,
+                vy: 0
               }
               next.set(incoming.id, newNode)
               canvasByKey.set(key, newNode)
@@ -427,6 +531,11 @@ export function GraphExplorer() {
           })
           return next
         })
+
+        // Smoothly pan to the anchored node after expansion settles slightly
+        if (fgRef.current && anchorX !== undefined && anchorY !== undefined) {
+          fgRef.current.centerAt(anchorX, anchorY, 450)
+        }
       }
     } catch (err) {
       console.warn('Failed to expand neighborhood:', err)
@@ -446,29 +555,22 @@ export function GraphExplorer() {
       const focusedNodes = new Map<string, ForceNode>()
       const focusedEdges = new Map<string, GraphEdge>()
 
-      focusedNodes.set(item.id, { ...item, x: 0, y: 0 })
+      const rootForceNode: ForceNode = { ...item, x: 0, y: 0, fx: 0, fy: 0 }
+      focusedNodes.set(item.id, rootForceNode)
+      setTimeout(() => {
+        rootForceNode.fx = undefined
+        rootForceNode.fy = undefined
+      }, 1000)
       nodeParentMap.current.clear()
 
-      const otherNeighbors = neighborData.nodes.filter(n => n.id !== item.id)
-      const genres = otherNeighbors.filter(n => n.type === 'genre')
-      const releases = otherNeighbors.filter(n => n.type === 'release')
-      const tracks = otherNeighbors.filter(n => n.type === 'recording' || n.type === 'file')
-      const artists = otherNeighbors.filter(n => n.type === 'artist')
-      const others = otherNeighbors.filter(n => !['genre', 'release', 'recording', 'file', 'artist'].includes(n.type))
-
-      const topCanvasNodes: GraphNode[] = [
-        ...genres.slice(0, 8),
-        ...releases.slice(0, 6),
-        ...tracks.slice(0, 10),
-        ...artists.slice(0, 8),
-        ...others.slice(0, 2)
-      ].slice(0, 25)
+      const topCanvasNodes = selectPrioritizedNeighbors(item, neighborData.nodes, neighborData.edges)
 
       const idRemap = new Map<string, string>()
       const canvasByKey = new Map<string, ForceNode>()
-      canvasByKey.set(getCanvasNodeKey(item), { ...item, x: 0, y: 0 })
+      canvasByKey.set(getCanvasNodeKey(item), focusedNodes.get(item.id)!)
 
-      topCanvasNodes.forEach(incoming => {
+      const ringTotal = Math.max(1, topCanvasNodes.length)
+      topCanvasNodes.forEach((incoming, idx) => {
         const key = getCanvasNodeKey(incoming)
         if (canvasByKey.has(key)) {
           const existing = canvasByKey.get(key)!
@@ -476,8 +578,8 @@ export function GraphExplorer() {
           nodeParentMap.current.set(existing.id, new Set([item.id]))
         } else {
           idRemap.set(incoming.id, incoming.id)
-          const angle = Math.random() * 2 * Math.PI
-          const dist = 80 + Math.random() * 60
+          const angle = (idx / ringTotal) * 2 * Math.PI
+          const dist = 105
           const newNode: ForceNode = {
             ...incoming,
             x: Math.cos(angle) * dist,
@@ -938,7 +1040,7 @@ export function GraphExplorer() {
         fontSize: 11,
         color: 'var(--text-tertiary)'
       }}>
-        <span>💡 Showing top 25 connections on canvas · Full details in right sidebar · Click to expand / contract</span>
+        <span>💡 Drill down: Artist → Albums & Performers → Tracks → Genres · Click to expand / contract</span>
         <button
           onClick={() => {
             if (fgRef.current) fgRef.current.zoomToFit(600, 60)
@@ -1002,21 +1104,27 @@ export function GraphExplorer() {
             height={dimensions.height}
             graphData={graphData}
             nodeId="id"
-            nodeLabel={(node: any) => `${node.name} (${node.type}) ${expandedNodeIds.has(node.id) ? '— click to contract' : '— click to expand'}`}
+            nodeLabel={(node: any) => {
+              if (expandedNodeIds.has(node.id)) return `${node.name} (${node.type})`
+              if (node.type === 'artist') return `${node.name}`
+              if (node.type === 'release') return `${node.name} (album)`
+              if (node.type === 'recording') return `${node.name} (track)`
+              return `${node.name} (${node.type})`
+            }}
             nodeCanvasObject={nodeCanvasObject}
             linkColor={(link: any) => isHighlightedLink(link) ? '#f5b942' : (RELATION_COLORS[link.relation] || 'rgba(255, 255, 255, 0.15)')}
             linkWidth={(link: any) => isHighlightedLink(link) ? 3 : (link.relation === 'shares_genre' ? 0.8 : 1.2)}
             linkLabel={(link: any) => link.relation.replace(/_/g, ' ')}
             linkDirectionalParticles={(link: any) => isHighlightedLink(link) ? 3 : (link.relation === 'shares_genre' ? 0 : 1)}
             linkDirectionalParticleWidth={1.5}
-            linkDirectionalParticleSpeed={0.005}
+            linkDirectionalParticleSpeed={0.004}
             linkDirectionalParticleColor={() => 'var(--accent)'}
             onNodeClick={handleNodeClick}
             onNodeHover={(node: any) => setHoveredNode(node || null)}
             backgroundColor="#0a0a0a"
-            cooldownTicks={120}
-            d3AlphaDecay={0.02}
-            d3VelocityDecay={0.3}
+            cooldownTicks={75}
+            d3AlphaDecay={0.05}
+            d3VelocityDecay={0.6}
           />
         )}
       </div>

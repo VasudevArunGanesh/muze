@@ -400,7 +400,7 @@ export function PlayerBar({
           {/* Next */}
           <Ctrl onClick={next} title="Next (Ctrl+→)">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M6 18l8.5-6L6 6v12zm2-8.14L11.03 12 8 14.14V9.86zM16 6h2v12h-2z" />
+              <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
             </svg>
           </Ctrl>
 

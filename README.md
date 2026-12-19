@@ -213,23 +213,23 @@ If you're packaging with `asar` enabled (the electron-builder default), add this
 
 ```text
 src/
-  main/          Electron main process, library scanner, local JSON database, YouTube download engine
+  main/          Electron main process, library scanner, SQLite knowledge graph, MusicBrainz/AcoustID enrichment, YouTube download engine
   preload/       Safe IPC bridge exposed to the renderer
-  renderer/      React UI, player state, library views, settings, styles
-resources/       App icon and packaged resources
+  renderer/      React UI, player state, library views, knowledge graph visualizer, settings, styles
+resources/       App icon, bundled binaries (fpcalc), and packaged resources
 out/             Build output
 release/         Installer output after packaging
 ```
 
 ## Local Data
 
-Muze stores settings, ratings, reviews, and play history in Electron's app data directory for the current user. The music files themselves are not copied into the app; Muze keeps references to the files in your selected music folder.
+Muze stores settings, ratings, reviews, play history, and the local SQLite knowledge graph (`muze-knowledge.db`) in Electron's app data directory for the current user. The music files themselves are not copied into the app; Muze keeps references to the files in your selected music folder.
 
 Tracks added through the YouTube downloader are written directly into your selected music folder, alongside everything else — they aren't stored separately or treated differently once downloaded. The one thing Muze does cache in its app-data folder is the `yt-dlp` executable itself, so it doesn't need to be re-downloaded on every use.
 
 ## Notes
 
-- Muze is currently designed as a local desktop app, not a streaming client. The YouTube download feature is the one exception that needs an internet connection; everything else works fully offline.
+- Muze is designed as a local-first desktop app, not a streaming client. Core playback, library browsing, and querying your local knowledge graph work offline; internet access is only used for optional features (YouTube downloads, synced lyrics lookup, and background MusicBrainz/AcoustID metadata enrichment).
 - The app is dark-themed.
 - Windows packaging is configured through `electron-builder`.
 - If screenshots are added, place them under `docs/images/` (such as `graph-explorer.png`, `six-degrees.png`, `genre-galaxy.png`, `enrichment-dashboard.png`, and `track-intelligence.png`) and ensure the filenames match the placeholders above.
